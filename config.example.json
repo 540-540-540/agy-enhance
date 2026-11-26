@@ -1,0 +1,24 @@
+{
+  "app": "C:\\Users\\<YOUR_USERNAME>\\AppData\\Local\\Programs\\antigravity\\resources\\app.asar",
+  "pythonw": "C:\\Path\\To\\Python\\pythonw.exe",
+  "exe": "C:\\Users\\<YOUR_USERNAME>\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+  "contextDefaults": {
+    "legacyFamily": "argon",
+    "presets": [
+      { "label": "256K", "tokens": 256000 },
+      { "label": "512K", "tokens": 512000 }
+    ],
+    "rules": [
+      { "prefix": "orchestrator-argon", "family": "orchestrator-argon", "label": "900K", "tokens": 900000 },
+      { "prefix": "orchestrator-neon", "family": "orchestrator-neon", "label": "512K", "tokens": 512000 },
+      { "prefix": "orchestrator-carbon", "family": "orchestrator-carbon", "label": "768K", "tokens": 786432 },
+      { "exact": "orchestrator", "family": "orchestrator-carbon", "label": "768K", "tokens": 786432 },
+      { "contains": "lite", "label": "512K", "tokens": 512000 },
+      { "word": "argon", "family": "argon", "label": "900K", "tokens": 900000 },
+      { "word": "carbon", "family": "carbon", "label": "768K", "tokens": 786432 },
+      { "word": "hydrogen", "family": "hydrogen", "label": "768K", "tokens": 786432 },
+      { "word": "neon", "family": "neon", "label": "512K", "tokens": 512000 }
+    ],
+    "fallback": { "label": "768K", "tokens": 786432 }
+  }
+}

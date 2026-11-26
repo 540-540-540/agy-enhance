@@ -1,0 +1,19 @@
+# Runtime & user-local generated files (when used in-place)
+config.json
+preferences.json
+ui-fonts.json
+status.json
+compatibility-notice.json
+*.log
+*.lock
+*.tmp
+backups/
+__pycache__/
+*.pyc
+
+# Packaging artifacts
+dist/
+*.zip
+node_modules/
+.DS_Store
+Thumbs.db

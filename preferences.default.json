@@ -1,0 +1,12 @@
+{
+  "language": "zh-CN",
+  "contextWindows": {
+    "argon": "900K",
+    "carbon": "768K",
+    "orchestrator-carbon": "768K",
+    "hydrogen": "768K",
+    "neon": "512K",
+    "orchestrator-argon": "900K",
+    "orchestrator-neon": "512K"
+  }
+}
