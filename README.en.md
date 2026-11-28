@@ -7,7 +7,7 @@
 <p align="left">
   <a href="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml"><img src="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.35.2%2B-success" alt="Antigravity Compatibility" />
+  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.36.0%2B-success" alt="Antigravity Compatibility" />
   <img src="https://img.shields.io/badge/binary%20patch-none%20(safe)-brightgreen" alt="Zero Binary Patch" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
@@ -40,7 +40,8 @@ Please read AGENTS.md in this archive, inspect my local environment, install and
    - `O(1)` case- and punctuation-normalized lookup + 10,000-entry LRU cache to survive upstream Title/Sentence case shifts across Antigravity updates without touching code blocks, Markdown, terminals, or file paths.
 2. **Compact Context Window Ring & 3D Breakdown Tooltip**:
    - Minimal `18×18` progress ring next to the model picker (`85%` amber / `95%` red warning thresholds) with hover/click-to-pin tooltip displaying compact `K / M` totals (`321.2K / 786.4K`), structured **Input / Cache Read / Output** breakdown, and pending-turn limit hints.
-3. **Dynamic Max Context Window Selection**:
+3. **Dynamic Max Context Window Selection & Thinking Effort Unlock**:
+   - Restores the native **Thinking effort** (`Low / Medium / High / Extra High`) picker hidden by default in Antigravity `2.36.0+` across both the main model selector and Orchestrator selector.
    - Queries host `GetAvailableModels` + `step.metadata.modelInfo` (`maxTokens - maxOutputTokens`) to automatically compute and select the maximum safe context window for current and future Gemini / Orchestrator models (`[Default, 256K, 512K, Max]`), backed by dual-channel `SendUserCascadeMessage` injection and automatic server-cap calibration.
 4. **Zero Binary Modification & Automatic Update Recovery**:
    - Never touches `language_server.exe`. Stores all UI assets externally under `~/.antigravity/user-enhancements`, backs up untouched `app-<version>.original.asar`, and seamlessly re-applies the 1-line loader hook across official updates.

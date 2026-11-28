@@ -7,7 +7,7 @@
 <p align="left">
   <a href="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml"><img src="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.35.2%2B-success" alt="Antigravity Compatibility" />
+  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.36.0%2B-success" alt="Antigravity Compatibility" />
   <img src="https://img.shields.io/badge/binary%20patch-none%20(safe)-brightgreen" alt="Zero Binary Patch" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
@@ -49,7 +49,8 @@
   - 三维 Token 构成明细：**`输入` / `缓存读取` / `输出`** 独立对齐展示
   - 实时状态同步提示：中途切档尚未发消息时提示 `下轮生效上限：XXX`，被服务端封顶时如实提示实测上限。
 
-### 3. 上下文长度自由选择与新模型自适应拉满
+### 3. 上下文长度自由选择、新模型自适应拉满与思考强度恢复
+- **恢复 `2.36.0+` 被隐藏的「思考强度（Thinking effort）」选择**：自动解除新版客户端在主模型菜单与编排模型（Orchestrator）菜单中默认隐藏思考强度档位（低 / 中 / 高 / 极高）的门禁开关，并同步支持中文展示。
 - **动态探测模型真实上限（免频繁更新补丁）**：自动调用宿主同源 `GetAvailableModels` 接口并结合步骤 `modelInfo` 元数据，按后端真实裁剪公式 `maxTokens - maxOutputTokens` 动态计算每个模型的最大可用上下文（例如 `Argon → 900K`、`Carbon / Hydrogen → 768K`、`Neon → 512K`，未来发布 `Gemini 5` 或新元素代号自动识别算满）。
 - **清爽四档下拉框 + 默认直接拉满**：每个支持的模型旁自动提供 `[默认, 256K, 512K, 模型最高档]`，开箱默认选中最高可用档，并按模型家族全局记忆（不再往配置文件堆积单会话 UUID）。
 - **双通道安全请求注入**：同时支持内部服务层包装与 `fetch / WebSocket` 协议层 `SendUserCascadeMessage` 兜底，前端组件树重构也不易失效；切回 `默认` 时干净移除字段，遇到特殊小模型超限自动降档校准。

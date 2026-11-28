@@ -1,6 +1,6 @@
 {
   "name": "agy-enhance",
-  "version": "9.0.1",
+  "version": "9.0.2",
   "private": false,
   "description": "Persistent Chinese localization, compact K/M context usage ring, dynamic max context-window selector, and update-resilient loader for Google Antigravity Desktop (Windows).",
   "license": "MIT",

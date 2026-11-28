@@ -1,6 +1,6 @@
 'use strict';
 /*
- * persistent-9.0.1 跨环境零依赖回归验证套件。
+ * persistent-9.0.2 跨环境零依赖回归验证套件。
  * 同时支持在“源码仓库态（未安装）”与“已部署运行态（~/.antigravity/user-enhancements）”下直接执行：
  *   node tests/verify.cjs
  */
@@ -54,7 +54,8 @@ try {
   const enhancement = require(enhancementModule);
   assert.equal(typeof enhancement.translateText, 'function');
   assert.equal(typeof enhancement.theoreticalContextMax, 'function');
-  assert.match(enhancementSource, /version:'persistent-9\.0\.1'/);
+  assert.equal(typeof enhancement.showThinkingEffort, 'function');
+  assert.match(enhancementSource, /version:'persistent-9\.0\.2'/);
 
   // ---------------------------------------------------------------------------
   // 1. 词典与术语纯净度
@@ -99,6 +100,24 @@ try {
   assert.equal(enhancement.translateText("Don't show this for 7 days"), '7 天内不再显示');
   assert.equal(enhancement.translateText('Gemini 5 Xenon (Extra High)'), 'Gemini 5 Xenon（极高）');
   ok('enhancements 动态句式（3 条）');
+
+  const defaultModels = Object.freeze({geminiModelsOnly: true, hideThinkingEffort: true});
+  const getCache = new Map();
+  const features = {get: name => getCache.get(name) ?? (name === 'models' ? defaultModels : undefined), getCache};
+  assert.equal(enhancement.showThinkingEffort(features), false);
+  const shownModels = getCache.get('models');
+  assert.deepEqual(shownModels, {...defaultModels, hideThinkingEffort: false});
+  assert.equal(defaultModels.hideThinkingEffort, true);
+  assert.equal(enhancement.showThinkingEffort(features), false);
+  assert.equal(getCache.get('models'), shownModels);
+  getCache.clear();
+  assert.equal(enhancement.showThinkingEffort(features), false);
+  const oldModels = {geminiModelsOnly: true};
+  getCache.set('models', oldModels);
+  assert.equal(enhancement.showThinkingEffort(features), undefined);
+  assert.equal(getCache.get('models'), oldModels);
+  assert.equal(enhancement.translateText('Thinking effort'), '思考强度');
+  ok('恢复原生思考强度选择开关（不可变覆盖 + 兼容旧版）');
 
   const stub = path.join(temporary, 'node_modules', 'electron');
   fs.mkdirSync(stub, {recursive: true});
@@ -191,7 +210,7 @@ if backup_path and backup_path.is_file():
     mode = 'real-backup'
 else:
     # 源码仓库态：在内存中构造带 SHA256 integrity 的合成最小 Antigravity ASAR 进行无损打包测试
-    pkg = json.dumps({'name': 'antigravity', 'version': '2.35.2', 'main': 'dist/main.js'}).encode('utf-8')
+    pkg = json.dumps({'name': 'antigravity', 'version': '2.36.0', 'main': 'dist/main.js'}).encode('utf-8')
     main_js = b'"use strict";\\nconst { app } = require("electron");\\n'
     preload_js = b'const { contextBridge } = require("electron"); globalThis.nativeStorage = {}; globalThis.electronNative = {};'
     def sha_meta(buf):
@@ -228,4 +247,4 @@ print(json.dumps({'ok': True, 'mode': mode, 'version': version}))
   try { fs.rmSync(temporary, {recursive: true, force: true}); } catch {}
 }
 
-console.log(`OK persistent-9.0.1 verify: ${passed} groups passed`);
+console.log(`OK persistent-9.0.2 verify: ${passed} groups passed`);

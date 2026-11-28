@@ -58,6 +58,7 @@
   ];
   const dynamicPatterns = [
     ...modelPatterns,
+    [/^Thinking effort$/i, () => '思考强度'],
     [/^Select Sidebar Item (\d+)$/i, ([, n]) => `选择侧栏第 ${n} 项`],
     [/^Resume (\d+) comment drafts?$/i, ([, n]) => `恢复 ${n} 条评论草稿`],
     [/^Don't show this for (\d+) days?$/i, ([, n]) => `${n} 天内不再显示`],
@@ -1099,7 +1100,7 @@
   return Object.freeze({analyzeArgonResponse, cleanArgonResponse, responseIdentity, projectState, install, mountControls});
   })();
   if (typeof module !== 'undefined' && module.exports) module.exports = {contextStats,translateText,modelSelectionAdapter,
-    providersFor,enableContextSelector,createMenuSelect,createContextSelector,contextFamily,contextChoices,selectedOption,
+    providersFor,enableContextSelector,showThinkingEffort,createMenuSelect,createContextSelector,contextFamily,contextChoices,selectedOption,
     theoreticalContextMax,readModelCapabilities,migrateContextPreferences,formatCompactTokens,renderContextDetails,meterColor,
     contextHint,windowSync,contextPolicy,installRequestPolicy,installRequestTransport,contextLimitRejected,matchBackendRequest,
     responseCleanupCore};
@@ -1338,6 +1339,16 @@
     const current=features.get('contextWindowSelector');
     if(current?.enabled!==true)features.getCache.set('contextWindowSelector',{...current,enabled:true});
     return features.get('contextWindowSelector')?.enabled===true;
+  }
+
+  function showThinkingEffort(features) {
+    if (typeof features?.get !== 'function') return undefined;
+    const models = features.get('models');
+    if (models?.hideThinkingEffort !== true || typeof features.getCache?.set !== 'function') {
+      return models?.hideThinkingEffort;
+    }
+    features.getCache.set('models', {...models, hideThinkingEffort: false});
+    return features.get('models')?.hideThinkingEffort;
   }
 
   function providersFor(model) {
@@ -1618,6 +1629,7 @@
       const state=controllers.get(model) ?? makeMeter(model);
       controllers.set(model,state);
       const {conversation,service,features,models,selector,store,manager}=providersFor(model);
+      state.thinkingEffortHidden=showThinkingEffort(features);
       ensureRequestPolicy(service,selector);
       ensurePresentationPolicy(manager);
       if(state.selectionStore!==store){
@@ -1753,12 +1765,13 @@
   global.addEventListener('storage',syncLocalWindows);
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder','data-placeholder','data-context-window']});
   const timer=setInterval(refreshMeters,1800);
-  global.__antigravityEnhancements={version:'persistent-9.0.1',contextStats,setLanguage,
+  global.__antigravityEnhancements={version:'persistent-9.0.2',contextStats,setLanguage,
     inspect:()=>({language,fonts,responseCleanup:presentationStatus(),requestPolicy:{
       installed:requestTransport.healthy()||Array.from(requestPolicies.values()).some(p=>p.healthy()),
       catalogModels:modelCapabilities.size,stepModels:stepCapabilities.size,families:[...new Set([...modelConfigs.values()].map(m=>contextFamily(m)).filter(Boolean))],
       lastApplied:lastRequestPolicy,lastBackend:lastBackendPolicy},
     meters:Array.from(controllers.values()).map(s=>({conversationId:s.id,modelApi:s.modelApi,
+      thinkingEffortHidden:s.thinkingEffortHidden,
       contextFamily:s.contextFamily,contextSelectorEnabled:s.contextSelectorEnabled,contextSelectorRequired:!!s.contextFamily,
       contextSelectorReady:s.contextSelectorReady,choiceSource:s.choiceSource,
       contextSelector:{visible:!!s.selector.getClientRects().length,disabled:s.selector.disabled,tagName:s.selector.tagName,menuStyled:s.selector.menuHealthy(),options:s.selector.options.map(o=>o.value),besideModel:s.selector.parentElement===s.model.parentElement},
