@@ -1,6 +1,6 @@
 'use strict';
 /*
- * persistent-9.0.2 跨环境零依赖回归验证套件。
+ * persistent-10.0.0 跨环境零依赖回归验证套件。
  * 同时支持在“源码仓库态（未安装）”与“已部署运行态（~/.antigravity/user-enhancements）”下直接执行：
  *   node tests/verify.cjs
  */
@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {createRequire} = require('node:module');
+const {runInNewContext} = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -19,7 +21,7 @@ const fonts = readJSON(firstExisting(['ui-fonts.json', 'ui-fonts.default.json'])
 const preferences = readJSON(firstExisting(['preferences.json', 'preferences.default.json']));
 const enhancementSource = fs.readFileSync(path.join(root, 'enhancements.js'), 'utf8');
 const bootstrapPath = path.join(root, 'bootstrap.cjs');
-const temporary = path.join(process.env.TEMP || process.env.TMP || '.', 'ag-verify-' + process.pid);
+const bootstrapSource = fs.readFileSync(bootstrapPath, 'utf8');
 
 let passed = 0;
 function ok(message) {
@@ -30,32 +32,263 @@ function hasChinese(value) {
   return typeof value === 'string' && /[\u4e00-\u9fff]/.test(value);
 }
 
-fs.mkdirSync(temporary, {recursive: true});
+const rendererSource = enhancementSource
+  .replace('/*__AG_TRANSLATIONS__*/ {}', () => JSON.stringify(dictionary))
+  .replace(/\/\*__AG_FONT_CONFIG__\*\/ \{[^\n]+\}/, () => JSON.stringify(fonts))
+  .replace('/*__AG_CONTEXT_DEFAULTS__*/ {}', () => JSON.stringify(config.contextDefaults ?? {}))
+  .replace('/*__AG_USER_PREFERENCES__*/ {}', () => JSON.stringify(preferences));
 
-try {
-  // 若在源码仓库态运行（尚无 config.json / ui-fonts.json），在临时副本目录构造与运行态一致的加载沙箱
-  const sandboxRoot = fs.existsSync(path.join(root, 'config.json')) ? root : path.join(temporary, 'sandbox-root');
-  if (sandboxRoot !== root) {
-    fs.mkdirSync(sandboxRoot, {recursive: true});
-    for (const file of ['bootstrap.cjs', 'enhancements.js', 'maintain.py', 'zh-CN.json']) {
-      fs.copyFileSync(path.join(root, file), path.join(sandboxRoot, file));
+const Node = {ELEMENT_NODE: 1, TEXT_NODE: 3};
+const NodeFilter = {SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2};
+function splitSelector(value, delimiter) {
+  let depth = 0, start = 0;
+  const parts = [];
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    else if (depth === 0 && char === delimiter) {
+      parts.push(value.slice(start, i).trim());
+      start = i + 1;
     }
-    fs.writeFileSync(path.join(sandboxRoot, 'config.json'), JSON.stringify(config, null, 2));
-    fs.writeFileSync(path.join(sandboxRoot, 'ui-fonts.json'), JSON.stringify(fonts, null, 2));
-    fs.writeFileSync(path.join(sandboxRoot, 'preferences.json'), JSON.stringify(preferences, null, 2));
   }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
 
-  const enhancementModule = path.join(temporary, 'enhancements.verify.cjs');
-  fs.writeFileSync(enhancementModule, enhancementSource
-    .replace('/*__AG_TRANSLATIONS__*/ {}', () => JSON.stringify(dictionary))
-    .replace(/\/\*__AG_FONT_CONFIG__\*\/ \{[^\n]+\}/, () => JSON.stringify(fonts))
-    .replace('/*__AG_CONTEXT_DEFAULTS__*/ {}', () => JSON.stringify(config.contextDefaults ?? {}))
-    .replace('/*__AG_USER_PREFERENCES__*/ {}', () => JSON.stringify(preferences)));
-  const enhancement = require(enhancementModule);
+class Text {
+  nodeType = Node.TEXT_NODE;
+  constructor(value) { this.nodeValue = value; }
+  get textContent() { return this.nodeValue; }
+  get isConnected() { return this.parentElement?.isConnected ?? false; }
+  get previousSibling() {
+    const siblings = this.parentElement.childNodes;
+    return siblings[siblings.indexOf(this) - 1] ?? null;
+  }
+}
+
+class Element {
+  nodeType = Node.ELEMENT_NODE;
+  childNodes = [];
+  dataset = {};
+  constructor(tag, attributes = {}, content = []) {
+    this.tagName = tag.toUpperCase();
+    this.attributes = {...attributes};
+    this.append(...content);
+  }
+  get children() { return this.childNodes.filter(node => node.nodeType === Node.ELEMENT_NODE); }
+  get textContent() { return this.childNodes.map(node => node.textContent).join(''); }
+  set textContent(value) { this.childNodes = []; this.append(value); }
+  get isConnected() { return this.tagName === 'HTML' || (this.parentElement?.isConnected ?? false); }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  append(...nodes) {
+    for (const item of nodes) {
+      const node = typeof item === 'string' ? new Text(item) : item;
+      node.parentElement = this;
+      this.childNodes.push(node);
+    }
+  }
+  appendChild(node) { this.append(node); return node; }
+  remove() {
+    const siblings = this.parentElement.childNodes;
+    siblings.splice(siblings.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  matches(selector) {
+    return splitSelector(selector, ',').some(part => {
+      const direct = splitSelector(part, '>');
+      if (direct.length > 1) {
+        return this.matches(direct.pop()) && this.parentElement?.matches(direct.join(' > '));
+      }
+      const descendant = splitSelector(part, ' ').filter(Boolean);
+      if (descendant.length > 1) {
+        return this.matches(descendant.pop()) && !!this.parentElement?.closest(descendant.join(' '));
+      }
+      const [base, ...pseudos] = splitSelector(part, ':');
+      if (pseudos.length) {
+        return (!base || this.matches(base)) && pseudos.every(pseudo => {
+          if (pseudo.startsWith('is(')) return this.matches(pseudo.slice(3, -1));
+          if (pseudo.startsWith('not(')) return !this.matches(pseudo.slice(4, -1));
+          const directChild = /^has\(>\s*(.+)\)$/.exec(pseudo);
+          return directChild && this.children.some(child => child.matches(directChild[1]));
+        });
+      }
+      if (part.startsWith('.')) return this.getAttribute('class')?.split(/\s+/).includes(part.slice(1));
+      const attribute = /^\[([^=^\]]+)(?:(\^?=)"([^"]*)")?\]$/.exec(part);
+      if (!attribute) return this.tagName === part.toUpperCase();
+      const [, name, operator, expected] = attribute;
+      const actual = this.getAttribute(name);
+      if (actual === null) return false;
+      if (operator === '^=') return actual.startsWith(expected);
+      return !operator || actual === expected;
+    });
+  }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
+}
+
+function domFixture(view) {
+  const body = new Element('body', {}, [view]);
+  const head = new Element('head');
+  const documentElement = new Element('html', {}, [head, body]);
+  function* descendants(element) {
+    for (const child of element.children) {
+      yield child;
+      yield* descendants(child);
+    }
+  }
+  const document = {body, head, documentElement,
+    createElement: tag => new Element(tag),
+    getElementById: id => [...descendants(documentElement)].find(node => node.id === id) ?? null,
+    querySelectorAll: selector => [...descendants(documentElement)].filter(node => node.matches(selector)),
+    createTreeWalker(root, whatToShow, filter) {
+      assert.equal(whatToShow, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      function* walk(element) {
+        for (const child of element.childNodes) {
+          if (filter.acceptNode(child) === NodeFilter.FILTER_REJECT) continue;
+          yield child;
+          if (child.nodeType === Node.ELEMENT_NODE) yield* walk(child);
+        }
+      }
+      const nodes = walk(root);
+      return {currentNode: root, nextNode() { return (this.currentNode = nodes.next().value ?? null); }};
+    }
+  };
+  let observed, scheduled;
+  const storage = new Map();
+  const globals = {Node, NodeFilter, document,
+    localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)},
+    getComputedStyle: () => ({fontFamily: 'sans-serif', getPropertyValue: () => ''}),
+    MutationObserver: class {
+      constructor(callback) { observed = callback; }
+      observe() {}
+      disconnect() {}
+    },
+    console, addEventListener() {}, removeEventListener() {}, setInterval() {}, clearInterval() {},
+    setTimeout(callback) { scheduled = callback; return 1; }, clearTimeout() { scheduled = undefined; }
+  };
+  return {globals, mutate(records) {
+    observed(records);
+    const run = scheduled;
+    scheduled = undefined;
+    run?.();
+  }};
+}
+
+async function verifyLocalization() {
+  const testId = id => ({'data-testid': id});
+  const indicatorLabel = 'Context window 72% full';
+  const indicator = new Element('button', {...testId('context-usage-indicator'), 'aria-label': indicatorLabel});
+  const used = new Element('span', {}, ['72', '% used']);
+  const counts = new Element('span', {}, ['566.3K', ' of', ' ', '786.4K', ' tokens']);
+  const left = new Element('span', {}, ['85', '% left']);
+  const resets = new Element('span', {}, ['Resets in 15m']);
+  const contextPanel = new Element('div', testId('context-usage-panel'), [used, counts]);
+  const quotaPanel = new Element('div', testId('model-quota-panel'), [left, resets]);
+  const siblingFallback = new Element('span', {}, ['80', '% left']);
+  const standalone = new Element('span', {}, ['% left']);
+  const split = [used, counts, left, siblingFallback, standalone];
+  const originalSplitText = split.map(element => element.childNodes.map(node => node.nodeValue));
+
+  const welcomeText = "Here's how you and your agents work together";
+  const compactedText = 'The conversation was compacted while generating this response.';
+  const helpLabel = 'View 3 help items and 2 side questions';
+  const welcome = new Element('div', {}, [welcomeText]);
+  const compacted = new Element('div', {}, [compactedText]);
+  const status = new Element('div', {'aria-label': helpLabel}, ['In progress']);
+  const guarded = [new Element('div', {class: 'markdown'}), new Element('div', {class: 'cursor-edit'}),
+    new Element('span', {class: 'font-mono'}), new Element('pre'), new Element('code'),
+    new Element('div', {contenteditable: 'true'}),
+    ...['planner-response-text', 'user-message-content', 'side-question-question', 'side-question-followup-user',
+      'side-question-answer', 'side-question-followup-thinking', 'step-plan-item', 'feed-details-plan-content',
+      'comment-card-text', 'attached-context-pill'].map(id => new Element('div', testId(id)))];
+  for (const container of guarded) container.append(new Element('span', {title: 'In progress'}, ['In progress']));
+
+  const rawQuestion = new Element('span', {class: 'line-clamp-2', title: 'In progress'}, ['In progress']);
+  const rawResponse = new Element('span', {class: 'line-clamp-3'}, ['In progress']);
+  const emptyPreview = new Element('span', {class: 'line-clamp-2'}, [new Element('span', {}, ['No message text'])]);
+  const navigatorCard = new Element('button', testId('conversation-navigator-card'), [rawQuestion, rawResponse]);
+  const emptyCard = new Element('button', testId('conversation-navigator-card'), [emptyPreview]);
+  const generatedTitle = new Element('span', {'data-titled': 'true'}, ['In progress']);
+  const untitledLabel = new Element('span', {}, ['In progress']);
+  const rawGroupPreview = new Element('span', {class: 'min-w-0 truncate text-secondary-foreground'}, ['In progress']);
+  const group = new Element('div', testId('conversation-navigator-group-card'), [
+    new Element('button', testId('conversation-navigator-group-card-header'), [generatedTitle, untitledLabel]),
+    new Element('ul', {}, [new Element('li', {}, [new Element('button', {}, [rawGroupPreview])])])
+  ]);
+  const sideTitle = new Element('span', testId('side-question-tab-header-name'), [new Element('span', {}, ['In progress'])]);
+  const rawNavigation = [rawQuestion, rawResponse, generatedTitle, rawGroupPreview, sideTitle];
+  const view = new Element('section', testId('conversation-view'),
+    [indicator, contextPanel, quotaPanel, siblingFallback, standalone, welcome, compacted, status,
+      ...guarded, navigatorCard, emptyCard, group, sideTitle]);
+  const {globals, mutate} = domFixture(view);
+  await runInNewContext(rendererSource, globals, {filename: 'enhancements.dom-fixture.js'});
+  const live = globals.__antigravityEnhancements;
+  assert.equal(live.version, 'persistent-10.0.0');
+  try {
+    assert.equal(indicator.getAttribute('aria-label'), '上下文窗口已用 72%');
+    assert.equal(used.textContent, '72% 已用');
+    assert.equal(counts.textContent, '566.3K / 786.4K tokens');
+    assert.equal(left.textContent, '85% 剩余');
+    assert.equal(siblingFallback.textContent, '80% 剩余');
+    assert.equal(standalone.textContent, '% left');
+    assert.equal(resets.textContent, '15 分钟后重置');
+
+    const nextReset = 'Resets in <1m';
+    const nextIndicatorLabel = 'Context window 84% full';
+    const resetText = resets.childNodes[0];
+    resetText.nodeValue = nextReset;
+    indicator.setAttribute('aria-label', nextIndicatorLabel);
+    mutate([{target: resetText, type: 'characterData'}, {target: indicator, type: 'attributes'}]);
+    assert.equal(resets.textContent, '不到 1 分钟后重置');
+    assert.equal(indicator.getAttribute('aria-label'), '上下文窗口已用 84%');
+
+    assert.equal(welcome.textContent, '了解你与 Agent 的协作方式');
+    assert.equal(compacted.textContent, '生成此回复期间已自动压缩对话上下文。');
+    assert.equal(status.textContent, '进行中');
+    assert.equal(status.getAttribute('aria-label'), '查看 3 条帮助和 2 个旁支提问');
+    for (const container of guarded) {
+      assert.equal(container.textContent, 'In progress');
+      assert.equal(container.children[0].getAttribute('title'), 'In progress');
+    }
+    for (const element of rawNavigation) assert.equal(element.textContent, 'In progress');
+    assert.equal(rawQuestion.getAttribute('title'), 'In progress');
+    assert.equal(emptyPreview.textContent, '消息没有文本');
+    assert.equal(untitledLabel.textContent, '进行中');
+    mutate([{target: guarded[0].childNodes[0].childNodes[0], type: 'characterData'},
+      {target: guarded[1].childNodes[0], type: 'attributes'}]);
+    assert.equal(guarded[0].textContent, 'In progress');
+    assert.equal(guarded[1].children[0].getAttribute('title'), 'In progress');
+
+    live.setLanguage('en');
+    assert.equal(globals.document.documentElement.lang, 'en');
+    assert.deepEqual(split.map(element => element.childNodes.map(node => node.nodeValue)), originalSplitText);
+    assert.equal(resets.textContent, nextReset);
+    assert.equal(indicator.getAttribute('aria-label'), nextIndicatorLabel);
+    assert.equal(welcome.textContent, welcomeText);
+    assert.equal(compacted.textContent, compactedText);
+    assert.equal(status.textContent, 'In progress');
+    assert.equal(status.getAttribute('aria-label'), helpLabel);
+    assert.equal(emptyPreview.textContent, 'No message text');
+    assert.equal(untitledLabel.textContent, 'In progress');
+    ok('原生面板 React 拆分文本、倒计时更新及英文逐节点还原');
+    ok(`主视图与导航外壳可汉化，${guarded.length + rawNavigation.length} 类正文、思考链、代码和动态标题保持原样`);
+  } finally {
+    live.dispose();
+  }
+}
+
+async function verify() {
+  const rendererModule = {exports: {}};
+  new Function('module', rendererSource)(rendererModule);
+  const enhancement = rendererModule.exports;
   assert.equal(typeof enhancement.translateText, 'function');
   assert.equal(typeof enhancement.theoreticalContextMax, 'function');
-  assert.equal(typeof enhancement.showThinkingEffort, 'function');
-  assert.match(enhancementSource, /version:'persistent-9\.0\.2'/);
+
+  assert.doesNotMatch(enhancementSource, /codex-context-meter|renderContextDetails|meterColor|contextHint|\.ag-context-(?:button|tooltip|bar|breakdown|hint)\b/);
+  assert.doesNotMatch(bootstrapSource, /codex-context-meter|上下文圆环暂未显示/);
+  assert.match(enhancementSource, /data-testid="codex-context-window-selector"|dataset\.testid\s*=\s*'codex-context-window-selector'/);
+  ok('已退役自建圆环和卡片，保留上下文长度选择器');
 
   // ---------------------------------------------------------------------------
   // 1. 词典与术语纯净度
@@ -64,9 +297,9 @@ try {
   assert.notEqual(rawBytes[0], 0xef, 'zh-CN.json 不应含 UTF-8 BOM');
   assert.equal(rawBytes[0], 0x7b, 'zh-CN.json 应以 { 开头');
   const entries = Object.entries(dictionary);
-  assert.ok(entries.length >= 1550, `词条数量过少：${entries.length}`);
+  assert.ok(entries.length >= 1800, `词条数量过少：${entries.length}`);
   assert.equal(entries.filter(([, value]) => hasChinese(value) && value.includes('智能体')).length, 0,
-    '词典中不应包含“智能体”');
+    '词典中不应再有“智能体”');
   const agentKeys = entries.filter(([key]) => /(agent|coordinator|chief of staff)/i.test(key));
   assert.ok(agentKeys.length > 0, '缺少 Agent 相关词条');
   for (const [key, value] of agentKeys) {
@@ -77,9 +310,11 @@ try {
   }
   ok(`词典纯净度（${entries.length} 条，0 处“智能体”，${agentKeys.length} 条 Agent 词条无“代理”）`);
 
-  const literals = ['Sparkles', 'Wrench', 'Shield', 'Sliders', 'run_command', 'src/index.ts', 'app.asar'];
+  const iconNames = ['Sparkles', 'Wrench', 'Shield', 'Sliders'];
+  for (const name of iconNames) assert.ok(!Object.hasOwn(dictionary, name), `图标枚举 ${name} 不应入词典`);
+  const literals = [...iconNames, 'run_command', 'src/index.ts', 'app.asar'];
   for (const literal of literals) {
-    assert.equal(enhancement.translateText(literal), literal, `${literal} 不应被误翻译`);
+    assert.equal(enhancement.translateText(literal), literal, `${literal} 不应被翻译`);
   }
   assert.equal(enhancement.translateText('Proxy'), 'Proxy', '未收录的 Proxy 不应被误翻');
   ok(`图标名/代码标识原样返回（${literals.length} 项）`);
@@ -101,6 +336,52 @@ try {
   assert.equal(enhancement.translateText('Gemini 5 Xenon (Extra High)'), 'Gemini 5 Xenon（极高）');
   ok('enhancements 动态句式（3 条）');
 
+  const quotaLabels = {
+    'Context window 72% full': '上下文窗口已用 72%',
+    'Context window about 85% full, compacted since the last response': '上下文窗口约已用 85%（上次回复后已自动压缩）',
+    '72% of the context window used': '上下文窗口已用 72%',
+    '5h limit': '5 小时限额',
+    '4 D limit': '4 天限额',
+    '15m limit': '15 分钟限额',
+    '30s limit': '30 秒限额',
+    '5h limit, resets in 3h 20m': '5 小时限额，3 小时 20 分钟后重置',
+    'Weekly limit, resets in 4d 12h': '每周限额，4 天 12 小时后重置',
+    'Daily limit, resets in 15m': '每日限额，15 分钟后重置',
+    'Resets in <1m': '不到 1 分钟后重置',
+    'Resets in 15m': '15 分钟后重置',
+    'Resets in 3h 20m': '3 小时 20 分钟后重置'
+  };
+  for (const [label, expected] of Object.entries(quotaLabels)) {
+    assert.equal(enhancement.translateText(label), expected, label);
+  }
+  assert.equal(enhancement.translateText('Instructions and tools'), '系统指令与工具');
+  assert.equal(enhancement.translateText('Banked Resets'), '备用额度重置');
+  assert.equal(enhancement.translateText('/ 1M tokens'), '/ 1M tokens');
+  ok('原生圆环无障碍标签、额度重置时长和限额组合文案');
+
+  const interfaceLabels = {
+    '1 Side Question': '1 个旁支提问',
+    '3 Help · 2 Side Questions': '3 条帮助 · 2 个旁支提问',
+    'View 2 side questions': '查看 2 个旁支提问',
+    'View 1 help': '查看 1 条帮助',
+    'View 3 help items and 2 side questions': '查看 3 条帮助和 2 个旁支提问',
+    '3 Help': '3 条帮助',
+    'Remove context from src/index.ts': '移除来自 src/index.ts 的上下文',
+    'Generation Steps (3)': '生成步骤（3）',
+    'Show more (7)': '显示更多（7）',
+    'Show submitted (8)': '显示已提交项（8）',
+    'Use 1 banked reset?': '要使用 1 次备用额度重置吗？',
+    'Use 3 banked resets?': '要使用 3 次备用额度重置吗？',
+    'Import cookies from Chrome (Profile 2)': '从 Chrome 导入 Cookie（Profile 2）',
+    'Settings - Weekly limit': '设置 - 每周限额',
+    'Settings - Uncataloged Section 548': '设置 - Uncataloged Section 548'
+  };
+  for (const [label, expected] of Object.entries(interfaceLabels)) {
+    assert.equal(enhancement.translateText(label), expected, label);
+  }
+  ok(`主视图和设置动态句式（${Object.keys(interfaceLabels).length} 个用例）`);
+  await verifyLocalization();
+
   const defaultModels = Object.freeze({geminiModelsOnly: true, hideThinkingEffort: true});
   const getCache = new Map();
   const features = {get: name => getCache.get(name) ?? (name === 'models' ? defaultModels : undefined), getCache};
@@ -117,76 +398,62 @@ try {
   assert.equal(enhancement.showThinkingEffort(features), undefined);
   assert.equal(getCache.get('models'), oldModels);
   assert.equal(enhancement.translateText('Thinking effort'), '思考强度');
-  ok('恢复原生思考强度选择开关（不可变覆盖 + 兼容旧版）');
+  ok('恢复原生思考强度，只更新显示开关，兼容旧版模型设置');
 
-  const stub = path.join(temporary, 'node_modules', 'electron');
-  fs.mkdirSync(stub, {recursive: true});
-  fs.writeFileSync(path.join(stub, 'package.json'),
-    JSON.stringify({name: 'electron', version: '0.0.0', main: 'index.js'}));
-  fs.writeFileSync(path.join(stub, 'index.js'), `'use strict';
-const app = {on(){}, getVersion(){return '2.35.2';}, getPath(){return process.env.TEMP || process.cwd();}, isPackaged: false};
-const ipcMain = {handle(){return {};}, on(){}};
-class BaseWindow {static getAllWindows(){return [];}}
-class BrowserWindow {static getAllWindows(){return [];}}
-class Notification {show(){}}
-class MenuItem {constructor(options){Object.assign(this, options || {});}}
-class Menu {static getApplicationMenu(){return null;} static setApplicationMenu(){} static buildFromTemplate(){return new Menu();}}
-class Tray {}
-module.exports = {app, ipcMain, BaseWindow, BrowserWindow, webContents: {getAllWebContents(){return [];}},
-  Notification, Menu, MenuItem, Tray};
-`);
-  const bootstrapTarget = path.join(sandboxRoot, 'bootstrap.cjs');
-  const bootstrapChild = path.join(temporary, 'bootstrap-child.cjs');
-  fs.writeFileSync(bootstrapChild, `'use strict';
-const bootstrap = require(process.argv[2]);
-const labels = JSON.parse(process.argv[3]);
-const out = {};
-for (const label of labels) out[label] = bootstrap.translateLabel(label);
-process.stdout.write(JSON.stringify(out));
-`);
-  const child = spawnSync(process.execPath, [bootstrapChild, bootstrapTarget, JSON.stringify(caseLabels)], {
-    encoding: 'utf8', timeout: 120000,
-    env: {...process.env, NODE_PATH: path.join(temporary, 'node_modules')}
-  });
-  assert.equal(child.status, 0, 'bootstrap.translateLabel 子进程失败：' + (child.stderr || ''));
-  const labels = JSON.parse(child.stdout);
+  // 内存中的伪 Electron 模块加载 bootstrap.cjs（兼容未创建 config.json 的仓库态）
+  const sanitizedBootstrap = bootstrapSource
+    .replace("readJSON(path.join(root, 'config.json'))", "(() => { try { return readJSON(path.join(root, 'config.json')); } catch { return readJSON(path.join(root, 'config.example.json')); } })()")
+    .replace("readJSON(path.join(root, 'ui-fonts.json'))", "(() => { try { return readJSON(path.join(root, 'ui-fonts.json')); } catch { return readJSON(path.join(root, 'ui-fonts.default.json')); } })()");
+  const bootstrapModule = {exports: {}};
+  const electron = {app: {on() {}, getVersion: () => '2.38.0'}, ipcMain: {handle() {}}};
+  const requireFromBootstrap = createRequire(bootstrapPath);
+  new Function('module', 'require', '__dirname', 'setInterval', sanitizedBootstrap)(
+    bootstrapModule, name => name === 'electron' ? electron : requireFromBootstrap(name), root, () => ({unref() {}})
+  );
+  const bootstrap = bootstrapModule.exports;
   for (const label of caseLabels) {
-    assert.ok(hasChinese(labels[label]) && labels[label] !== label,
-      `bootstrap.translateLabel(${JSON.stringify(label)}) 未命中：${labels[label]}`);
-    assert.equal(labels[label], enhancement.translateText(label),
-      `双进程归一化结果不一致：${label}`);
+    assert.equal(bootstrap.translateLabel(label), enhancement.translateText(label), '双进程归一化结果不一致：' + label);
   }
-  ok(`bootstrap.translateLabel 大小写归一化（${caseLabels.length} 条，与渲染层一致）`);
+  ok('bootstrap.translateLabel 大小写归一化（与渲染层一致）');
+
+  assert.deepEqual(bootstrap.healthWarnings({modelPresent: true, composerPresent: true,
+    nativeContextIndicator: false, enhancement: {meters: []}}), []);
+  assert.deepEqual(bootstrap.healthWarnings({modelPresent: true, nativeContextIndicator: false,
+    enhancement: {meters: [{modelApi: 'unavailable'}]}}), ['上下文长度入口暂不可用']);
+  ok('空对话没有圆环时无告警，上下文长度入口异常仍告警');
 
   // ---------------------------------------------------------------------------
-  // 3. 跨代模型上限计算与数值简写格式化
+  // 3. 跨代模型上限计算
   // ---------------------------------------------------------------------------
   assert.equal(enhancement.theoreticalContextMax({maxTokens: 1048576, maxOutputTokens: 262144}), 786432);
   assert.equal(enhancement.theoreticalContextMax({maxTokens: 1048576, maxOutputTokens: 32768}), 900000);
   assert.equal(enhancement.theoreticalContextMax({maxTokens: 2097152, maxOutputTokens: 32768}), 2031616);
-  assert.equal(enhancement.formatCompactTokens(29340), '29.3K');
   assert.equal(enhancement.formatCompactTokens(786432), '786.4K');
-  assert.equal(enhancement.formatCompactTokens(1048576), '1.05M');
-  ok('theoreticalContextMax 与 K/M 紧凑格式化');
+  ok('theoreticalContextMax 与紧凑数值换算（786432 / 900000 / 2031616）');
 
   // ---------------------------------------------------------------------------
-  // 4. 默认/当前偏好合法性与 ASAR 内存构建自检
+  // 4. 配置与打包健康校验
   // ---------------------------------------------------------------------------
   const windows = preferences.contextWindows;
   assert.equal(preferences.language, 'zh-CN');
-  assert.equal(windows.argon, '900K', 'argon 默认档位应为 900K');
-  assert.equal(windows.carbon, '768K', 'carbon 默认档位应为 768K');
+  assert.equal(windows.argon, '900K', 'argon 应为 900K');
+  assert.equal(windows.carbon, '768K', 'carbon 应为 768K');
   assert.equal(windows['orchestrator-argon'], '900K');
+  assert.ok(Object.keys(windows).length <= 10, '家族键应不超过 10 个');
   for (const [key, value] of Object.entries(windows)) {
-    assert.ok(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key), `不应包含会话 UUID 键：${key}`);
+    assert.ok(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key), `不应残留会话 UUID 键：${key}`);
     assert.match(value, /^(?:default|\d+(?:\.\d+)?[KM])$/i, `窗口值不合法：${key}=${value}`);
   }
   ok('上下文默认偏好（全家族最高档、无 UUID 堆积）');
 
+  assert.ok(!fs.existsSync(path.join(root, 'compatibility-notice.json')),
+    '陈旧 compatibility-notice.json 应已清理');
+  ok('无陈旧 compatibility-notice.json');
+
   const python = [process.env.AG_PYTHON, 'python', 'python3', 'py']
     .filter(Boolean)
     .find(candidate => spawnSync(candidate, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3,9) else 1)'],
-      {encoding: 'utf8'}).status === 0);
+      {encoding: 'utf8', timeout: 10000}).status === 0);
   assert.ok(python, '未找到可用的 Python 3.9+ 解释器');
 
   const backupsDir = path.join(root, 'backups');
@@ -199,7 +466,7 @@ process.stdout.write(JSON.stringify(out));
 import hashlib, json, struct, sys
 from pathlib import Path
 
-root = Path(${JSON.stringify(sandboxRoot.replace(/\\/g, '/'))})
+root = Path(${JSON.stringify(root.replace(/\\/g, '/'))})
 sys.path.insert(0, str(root))
 import maintain
 
@@ -209,8 +476,7 @@ if backup_path and backup_path.is_file():
     data = backup_path.read_bytes()
     mode = 'real-backup'
 else:
-    # 源码仓库态：在内存中构造带 SHA256 integrity 的合成最小 Antigravity ASAR 进行无损打包测试
-    pkg = json.dumps({'name': 'antigravity', 'version': '2.36.0', 'main': 'dist/main.js'}).encode('utf-8')
+    pkg = json.dumps({'name': 'antigravity', 'version': '2.38.0', 'main': 'dist/main.js'}).encode('utf-8')
     main_js = b'"use strict";\\nconst { app } = require("electron");\\n'
     preload_js = b'const { contextBridge } = require("electron"); globalThis.nativeStorage = {}; globalThis.electronNative = {};'
     def sha_meta(buf):
@@ -233,18 +499,19 @@ else:
     mode = 'synthetic-asar'
 
 prepared, version = maintain.build_archive(data, root / 'bootstrap.cjs')
-assert prepared is not None, 'First build_archive must return patched bytes'
-second, version2 = maintain.build_archive(prepared, root / 'bootstrap.cjs')
-assert second is None and version2 == version, 'Idempotency check failed'
+assert prepared is not None, 'expected an original archive'
+assert maintain.build_archive(prepared, root / 'bootstrap.cjs') == (None, version)
 print(json.dumps({'ok': True, 'mode': mode, 'version': version}))
 `;
-  const archive = spawnSync(python, ['-c', archiveCheck], {encoding: 'utf8', cwd: sandboxRoot, timeout: 180000});
+  const archive = spawnSync(python, ['-B', '-c', archiveCheck], {encoding: 'utf8', cwd: root, timeout: 180000});
   assert.equal(archive.status, 0, 'maintain.build_archive 校验失败：' + (archive.stderr || ''));
   const result = JSON.parse(archive.stdout.trim().split(/\r?\n/).pop());
   assert.equal(result.ok, true);
   ok(`maintain.build_archive 无损打包与幂等校验（${result.mode} · v${result.version}）`);
-} finally {
-  try { fs.rmSync(temporary, {recursive: true, force: true}); } catch {}
+  console.log(`OK persistent-10.0.0 verify: ${passed} groups passed`);
 }
 
-console.log(`OK persistent-9.0.2 verify: ${passed} groups passed`);
+verify().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -6,7 +6,7 @@
 
 ## 1. 环境要求与安全边界
 
-- **适用系统**：Windows 10 / 11 (x64)，已安装 Google Antigravity 桌面独立客户端（Standalone Desktop，已验证支持 `2.25.0` ~ `2.36.0+`）。
+- **适用系统**：Windows 10 / 11 (x64)，已安装 Google Antigravity 桌面独立客户端（Standalone Desktop，已验证支持 `2.25.0` ~ `2.38.0+`）。
 - **运行依赖**：本机需有 **Python 3.9+**（标准库即可，无需 `pip install` 任何第三方包；自动化测试脚本可选使用 Node.js 18+）。
 - **核心安全原则**：
   1. 本插件**绝不修改 `language_server.exe` 二进制文件**，所有界面文件均外置存放在 `~/.antigravity/user-enhancements`，仅向 `resources/app.asar` 的 `dist/main.js` 注入单行加载钩子并自动重算 SHA256 完整性校验与备份原版 `.original.asar`。

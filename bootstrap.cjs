@@ -252,26 +252,17 @@ ipcMain.handle = function(channel, listener) {
 const healthExpression = `(() => {
   if(!globalThis.nativeStorage?.getItems || !globalThis.electronNative)return null;
   const enhancement = globalThis.__antigravityEnhancements;
-  const meter = document.querySelector('[data-testid="codex-context-meter"]');
-  const card = document.getElementById(meter?.getAttribute('aria-describedby')??'');
-  const icon = meter?.querySelector('svg');
   const model = document.querySelector('[data-testid="model-selector-trigger"], [aria-label^="Select model, current:"], [aria-label^="选择模型，当前："]');
   const code = document.querySelector('pre,code,.font-mono');
   const selector=document.querySelector('[data-testid="codex-context-window-selector"]');
   const selectorRect=selector?.getBoundingClientRect();
-  const rect = meter?.getBoundingClientRect();
   return {enhancementVersion:enhancement?.version,enhancement:enhancement?.inspect?.(),focused:document.hasFocus(),
     modelPresent:!!model,composerPresent:!!document.querySelector('[data-testid="agent-input-box"]'),
     stylePresent:!!document.querySelector('style[data-ag-enhancement="style"]'),
     contextSelector:selector?{visible:!!selectorRect?.width&&!!selectorRect?.height,disabled:selector.disabled,
       tagName:selector.tagName,menuStyled:selector.menuHealthy?.()===true,
       value:selector.value,options:Array.from(selector.options??[]).map(o=>o.value).filter(Boolean),besideModel:selector.parentElement===model?.parentElement}:null,
-    meter:meter ? {visible:!!rect?.width && !!rect?.height, label:meter.getAttribute('aria-label'),
-      used:meter.dataset.used,limit:meter.dataset.limit,width:rect?.width,height:rect?.height,
-      besideModel:meter.parentElement===model?.parentElement,
-      icon:icon?{width:icon.getAttribute('width'),height:icon.getAttribute('height')}:null,
-      text:meter.textContent.trim(),
-      card:card?{visible:!card.hidden,lines:Array.from(card.children,child=>child.textContent).filter(Boolean)}:null} : null,
+    nativeContextIndicator:!!document.querySelector('[data-testid="context-usage-indicator"]'),
     bodyFont:getComputedStyle(document.body).fontFamily,
     codeFont:code ? getComputedStyle(code).fontFamily : null,
     pingFangAvailable:document.fonts.check('12px "PingFang SC"'),
@@ -294,7 +285,6 @@ function healthWarnings(result) {
   const warnings=[];
   const enhancement=result?.enhancement;
   if(result?.modelPresent) {
-    if(!result.meter?.visible)warnings.push('上下文圆环暂未显示');
     if(enhancement?.meters?.some(m=>m.modelApi==='unavailable' ||
         (m.contextFamily && !m.contextSelector?.visible))) warnings.push('上下文长度入口暂不可用');
   }

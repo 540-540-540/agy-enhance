@@ -56,8 +56,44 @@
       ([, model, level]) => `${model}（${reasoningLevels.get(level.toLowerCase())}）`],
     [/^(Orchestrator)\s*\(([^()]+)\)$/i, ([, model, variant]) => `${model}（${variant}）`]
   ];
+  const durationUnits = {d:'天', h:'小时', m:'分钟', s:'秒'};
+  function formatResetDuration(value) {
+    const match = /^(<?)(\d+\s*[dhms](?:\s+\d+\s*[dhms])*)$/i.exec(value);
+    if (!match) return;
+    const [, lessThan, duration] = match;
+    return (lessThan ? '不到 ' : '') + duration.replace(/(\d+)\s*([dhms])/gi,
+      (_, n, unit) => `${n} ${durationUnits[unit.toLowerCase()]}`);
+  }
+  const timedLimit = [/^(\d+)\s*([hdms])\s+limit$/i,
+    ([, n, unit]) => `${n} ${durationUnits[unit.toLowerCase()]}限额`];
   const dynamicPatterns = [
     ...modelPatterns,
+    [/^Context window (\d+)% full$/i, ([, n]) => `上下文窗口已用 ${n}%`],
+    [/^Context window about (\d+)% full, compacted since the last response$/i,
+      ([, n]) => `上下文窗口约已用 ${n}%（上次回复后已自动压缩）`],
+    [/^(\d+)% of the context window used$/i, ([, n]) => `上下文窗口已用 ${n}%`],
+    timedLimit,
+    [/^Resets in (.+)$/i, ([, value]) => {
+      const duration = formatResetDuration(value);
+      if (duration) return `${duration}后重置`;
+    }],
+    [/^(.+?),\s*resets in (.+)$/i, ([, name, value], lookup) => {
+      const duration = formatResetDuration(value);
+      if (duration) return `${lookup(name) ?? matchTranslation(name, [timedLimit]) ?? name}，${duration}后重置`;
+    }],
+    [/^(\d+) Side Questions?$/i, ([, n]) => `${n} 个旁支提问`],
+    [/^(\d+) Help$/i, ([, n]) => `${n} 条帮助`],
+    [/^(\d+) Help · (\d+) Side Questions?$/i, ([, help, questions]) => `${help} 条帮助 · ${questions} 个旁支提问`],
+    [/^View (\d+) side questions?$/i, ([, n]) => `查看 ${n} 个旁支提问`],
+    [/^View (\d+) help(?: items)?(?: and (\d+) side questions?)?$/i,
+      ([, help, questions]) => `查看 ${help} 条帮助${questions ? `和 ${questions} 个旁支提问` : ''}`],
+    [/^Remove context from (.+)$/i, ([, source]) => `移除来自 ${source} 的上下文`],
+    [/^Generation Steps \((\d+)\)$/i, ([, n]) => `生成步骤（${n}）`],
+    [/^Show more \((\d+)\)$/i, ([, n]) => `显示更多（${n}）`],
+    [/^Show submitted \((\d+)\)$/i, ([, n]) => `显示已提交项（${n}）`],
+    [/^Use (\d+) banked resets?\?$/i, ([, n]) => `要使用 ${n} 次备用额度重置吗？`],
+    [/^Import cookies from Chrome \((.+)\)$/i, ([, profile]) => `从 Chrome 导入 Cookie（${profile}）`],
+    [/^Settings - (.+)$/i, ([, name], lookup) => `设置 - ${lookup(name) ?? name}`],
     [/^Thinking effort$/i, () => '思考强度'],
     [/^Select Sidebar Item (\d+)$/i, ([, n]) => `选择侧栏第 ${n} 项`],
     [/^Resume (\d+) comment drafts?$/i, ([, n]) => `恢复 ${n} 条评论草稿`],
@@ -582,57 +618,6 @@
     }
     return inferred;
   }
-  function meterColor(percent) {
-    return percent >= 95 ? '#d95b5b' : percent >= 85 ? '#c68b2c' : '';
-  }
-  function contextHint(stats,option,request,intent,pendingDefault,changedAt,zh) {
-    const applied=request?.intent===intent && request?.time>=changedAt;
-    if (applied && request.outcome?.matches===false) {
-      const actual=request.outcome.maxTokenLimit;
-      if (validTokens(actual)) return zh? `受服务端上限裁剪（实测 ${formatCompactTokens(actual)}）` :
-        `Capped by the server (measured ${formatCompactTokens(actual)})`;
-      if (request.outcome.reason==='limit-rejected') return zh?'服务端拒绝上限，已调整下轮档位':'Server rejected the limit. The next message uses an adjusted window.';
-    }
-    if (!stats || !option || applied) return '';
-    if (option.value==='default') return pendingDefault?
-      (zh?'下轮恢复默认上限':'Default limit applies to the next message'):'';
-    if (stats.limit!==option.tokens) return zh?`下轮生效上限：${option.label}`:`Next message limit: ${option.label}`;
-    return '';
-  }
-  function renderContextDetails(tooltip, stats, hint, zh) {
-    const doc=tooltip.ownerDocument;
-    const title=doc.createElement('strong');
-    title.textContent=stats ? (zh ? `上下文已用 ${stats.percent.toFixed(1)}%` : `Context used: ${stats.percent.toFixed(1)}%`)
-      : (zh ? '上下文占用' : 'Context usage');
-    tooltip.replaceChildren(title);
-    const summary=doc.createElement('div');
-    if (stats) {
-      const bar=doc.createElement('div');
-      bar.className='ag-context-bar';bar.setAttribute('aria-hidden','true');
-      const fill=doc.createElement('div');
-      fill.style.width=Math.min(100,Math.max(0,stats.percent))+'%';
-      fill.style.backgroundColor=meterColor(stats.percent);
-      bar.append(fill);tooltip.append(bar);
-      const remaining=formatCompactTokens(Math.max(0,stats.limit-stats.used));
-      const used=formatCompactTokens(stats.used), limit=formatCompactTokens(stats.limit);
-      summary.textContent=zh ? `${used} / ${limit}（剩余 ${remaining}）` : `${used} / ${limit} (${remaining} left)`;
-      tooltip.append(summary);
-      const detail=doc.createElement('dl');detail.className='ag-context-breakdown';
-      for (const [label,n] of [[zh?'输入':'Input',stats.input],[zh?'缓存读取':'Cache read',stats.cached],[zh?'输出':'Output',stats.output]]) {
-        const term=doc.createElement('dt'), count=doc.createElement('dd');
-        term.textContent=label;count.textContent=formatCompactTokens(n);
-        detail.append(term,count);
-      }
-      tooltip.append(detail);
-    } else {
-      summary.textContent=zh?'暂无统计':'No statistics yet';
-      tooltip.append(summary);
-    }
-    if (hint) {
-      const status=doc.createElement('div');status.className='ag-context-hint';
-      status.textContent=hint;tooltip.append(status);
-    }
-  }
   // Google can emit A + a known self-check tail + A in one ordinary text stream.
   // Project the UI relay only; backend history, requests and signatures remain raw.
   const responseCleanupCore = (function () {
@@ -1101,8 +1086,8 @@
   })();
   if (typeof module !== 'undefined' && module.exports) module.exports = {contextStats,translateText,modelSelectionAdapter,
     providersFor,enableContextSelector,showThinkingEffort,createMenuSelect,createContextSelector,contextFamily,contextChoices,selectedOption,
-    theoreticalContextMax,readModelCapabilities,migrateContextPreferences,formatCompactTokens,renderContextDetails,meterColor,
-    contextHint,windowSync,contextPolicy,installRequestPolicy,installRequestTransport,contextLimitRejected,matchBackendRequest,
+    theoreticalContextMax,readModelCapabilities,migrateContextPreferences,formatCompactTokens,
+    windowSync,contextPolicy,installRequestPolicy,installRequestTransport,contextLimitRejected,matchBackendRequest,
     responseCleanupCore};
   if (typeof document === 'undefined') return;
   const nativePreferenceKey='codex.antigravity.enhancementPreferences';
@@ -1186,12 +1171,6 @@
       color:var(--secondary-foreground,#71717a);font:inherit;font-size:12px;line-height:20px;cursor:pointer}
     .ag-response-original:hover{text-decoration:underline;color:var(--foreground,#222)}
     .ag-response-original:focus-visible{outline:2px solid var(--ring,#888);outline-offset:3px}
-    .ag-context-button{appearance:none;display:inline-flex;align-items:center;justify-content:center;
-      flex:none;width:24px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;
-      color:var(--secondary-foreground,#7a807b);cursor:pointer;vertical-align:middle;outline:none}
-    .ag-context-button:hover{background:var(--secondary,rgba(127,127,127,.10))}
-    .ag-context-button:focus-visible{box-shadow:0 0 0 2px var(--primary,#7a7a7a)}
-    .ag-context-button svg{display:block;flex:none}
     .ag-menu-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:5px;flex:none;
       height:28px;padding:0 7px;border:0;border-radius:7px;background:transparent;color:var(--secondary-foreground,#71717a);
       font-size:12px;line-height:20px;cursor:pointer;white-space:nowrap}
@@ -1213,61 +1192,67 @@
     .ag-menu-item:hover,.ag-menu-item:focus-visible{background:var(--accent,var(--secondary,#ededed))}
     .ag-menu-check{flex:none;visibility:hidden}
     .ag-menu-item[aria-checked="true"] .ag-menu-check{visibility:visible}
-    .ag-context-tooltip{position:fixed;z-index:2147483000;max-width:286px;padding:12px 14px;
-      border:1px solid var(--border,#8885);border-radius:10px;background:var(--popover,var(--background,#fff));
-      color:var(--foreground,#222);box-shadow:0 5px 24px #0002;font:12px/1.6 ${fonts.textFontFamily},sans-serif;
-      pointer-events:none;text-align:left;white-space:normal}
-    .ag-context-tooltip[hidden]{display:none!important}
-    .ag-context-tooltip strong{display:block;font-size:13px;margin-bottom:3px;font-weight:600}
-    .ag-context-bar{height:4px;margin:4px 0 8px;border-radius:99px;background:var(--border,#8885);overflow:hidden}
-    .ag-context-bar>div{height:100%;border-radius:inherit;background:var(--primary,#888)}
-    .ag-context-breakdown{display:grid;grid-template-columns:1fr auto;gap:1px 20px;margin:7px 0 0;
-      padding-top:5px;border-top:1px solid var(--border,#8885);font-variant-numeric:tabular-nums}
-    .ag-context-breakdown dd{margin:0;text-align:right}
-    .ag-context-hint{margin-top:6px;color:var(--secondary-foreground,#71717a)}
     .ag-language-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:12px 0;
       border-bottom:1px solid var(--border,#8884);font-size:13px}
     .ag-language-selector{min-width:132px;height:32px;border:1px solid var(--border,#dedede);border-radius:8px;padding:0 10px;color:var(--foreground,#222)}
-    @media(prefers-reduced-motion:reduce){.ag-context-button *{transition:none!important}}
   `;
   document.head.append(style);
   const excludedContent = [
-    pdfViewer,'[data-ag-enhancement]','script','style','pre','code','iframe','webview','.monaco-editor','.xterm',
-    '.markdown','.md-table-bleed','[data-testid="planner-response-text"]','[data-testid="progress-update-response-text"]',
+    pdfViewer,'[data-ag-enhancement]','script','style','pre','code','.font-mono','iframe','webview','.monaco-editor','.xterm',
+    '.markdown','[data-markdown-root]','.md-table-bleed','.cursor-edit',
+    '[data-testid="planner-response-text"]','[data-testid="progress-update-response-text"]',
     '[data-testid="user-message-content"]','[data-testid="user-message-document-chip"]',
     '[data-testid="input-attachment"]','[data-testid="file-title-name"]','[data-testid="sidecar-iframe-slot"]',
     '[data-testid="artifact-row"]','[data-testid="csv-scroll-viewport"]',
     '[data-testid="breadcrumb-segment"]','[data-project-label]','[data-project-name]',
     '[data-testid="conversation-row-sidebar"]','[data-testid^="project-row"]','[data-testid^="file-tree-node"]',
-    '[role="treeitem"]'
-  ].join(',');
-  const chatChrome = [
-    nativeStatus,'[data-testid="agent-input-box"]','[data-testid="cascade-system-message-toolbar"]',
-    '[data-testid="progress-updates-collapsible"]','[data-testid="worked-for-collapsible"]',
-    '[data-testid="thinking-collapsible-trigger"]','[data-testid="overview-panel"]','[data-testid="permissions-menu"]',
-    'button','[role="button"]','[role="dialog"]','[role="menu"]'
+    '[role="treeitem"]','[data-testid="side-question-question"]','[data-testid="side-question-followup-user"]',
+    '[data-testid="side-question-answer"]','[data-testid="side-question-followup-thinking"]',
+    '[data-testid="step-plan-item"]','[data-testid="feed-details-plan-content"]',
+    '[data-testid="comment-card-text"]','[data-testid="attached-context-pill"]',
+    '[data-testid="side-question-tab-header-name"]',
+    '[data-testid="conversation-navigator-card"] > .line-clamp-2:not(:has(> span))',
+    '[data-testid="conversation-navigator-card"] > .line-clamp-3',
+    '[data-testid="conversation-navigator-group-card-header"] > [data-titled]',
+    '[data-testid="conversation-navigator-group-card"] li button > .text-secondary-foreground'
   ].join(',');
   const editorContent = '[contenteditable]:not([contenteditable="false"])';
 
-  function outsideUi(element, attributes = false, knownSafe = false) {
-    return !element || (!knownSafe && !!element.closest(excludedContent)) ||
-      (!!element.closest('[data-testid="conversation-view"]') && !element.closest(chatChrome) &&
-        !(attributes && element.matches('[data-testid="conversation-navigator"]')));
+  function outsideUi(element, knownSafe = false) {
+    return !element || (!knownSafe && !!element.closest(excludedContent));
+  }
+
+  function translateContextFragment(source, node, element) {
+    const previous = node.previousSibling;
+    const preceding = previous?.nodeType === Node.TEXT_NODE ? previous.nodeValue : '';
+    switch (source) {
+      case '% used':
+        if (/^\d+$/.test(preceding) || element.closest('[data-testid="context-usage-panel"]')) return '% 已用';
+        break;
+      case '% left':
+        if (/^\d+$/.test(preceding) || element.closest('[data-testid="model-quota-panel"]')) return '% 剩余';
+        break;
+      case ' of':
+        if (/^\d+(?:\.\d+)?[KM]?$/.test(preceding) || element.closest('[data-testid="context-usage-panel"]')) return ' /';
+        break;
+    }
   }
 
   function localizeNode(node, knownSafe = false) {
     const element = node.parentElement;
-    if (outsideUi(element, false, knownSafe) || element.closest(`input,textarea,svg,${editorContent}`)) return;
+    if (outsideUi(element, knownSafe) || element.closest(`input,textarea,svg,${editorContent}`)) return;
     const current = node.nodeValue;
     const previous = originalText.get(node);
     const source = previous && current === previous.translated ? previous.source : current;
-    const translated = language === 'zh-CN' ? translateText(source,translations,!!element.closest(nativeStatus)) : source;
+    const translated = language === 'zh-CN'
+      ? translateContextFragment(source,node,element) ?? translateText(source,translations,!!element.closest(nativeStatus))
+      : source;
     originalText.set(node, {source, translated});
     if (current !== translated) node.nodeValue = translated;
   }
 
   function localizeAttributes(element, knownSafe = false) {
-    if (outsideUi(element, true, knownSafe)) return;
+    if (outsideUi(element, knownSafe)) return;
     const editable = element.closest(editorContent);
     if (editable && editable !== element) return;
     let records = originalAttributes.get(element);
@@ -1438,7 +1423,7 @@
           catalogModels.set(id,model);
           if (info.model!==undefined) catalogModels.set(info.model,model);
         }
-        refreshMeters();
+        refreshContextSelectors();
       }).catch(()=>{});
   }
   function rememberRequest(record) {
@@ -1472,7 +1457,7 @@
     const limit=validTokens(advertised)&&advertised<request.maxTokenLimit?advertised:smaller;
     observedLimits.set(request.modelKey,limit?{limit}:{rejected:true});
     recordOutcome(request,{matches:false,reason:'limit-rejected',nextLimit:limit??null});
-    refreshMeters();
+    refreshContextSelectors();
   }
   function checkBackend(id,slice,stats) {
     const pending=recentRequests.get(id);
@@ -1525,85 +1510,34 @@
   function syncLocalWindows(event) {
     if (event.key!==contextPreferenceKey) return;
     contextWindows=migrateContextPreferences([readLocalWindows()]);
-    refreshMeters();
+    refreshContextSelectors();
   }
 
-  function makeMeter(model) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'ag-context-button';
-    button.dataset.agEnhancement = 'context';
-    button.dataset.testid = 'codex-context-meter';
-    button.innerHTML = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.1" fill="none" stroke="currentColor" stroke-width="2" opacity=".22"/><circle class="ag-context-progress" cx="10" cy="10" r="7.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" transform="rotate(-90 10 10)"/></svg>';
-    const progress = button.querySelector('.ag-context-progress');
-    const circumference = 2 * Math.PI * 7.1;
-    progress.style.strokeDasharray = String(circumference);
-    const tooltip = document.createElement('div');
-    tooltip.className = 'ag-context-tooltip';
-    tooltip.dataset.agEnhancement = 'tooltip';
-    tooltip.id = `ag-context-tip-${Math.random().toString(36).slice(2,9)}`;
-    tooltip.setAttribute('role', 'tooltip');
-    tooltip.hidden = true;
-    document.body.append(tooltip);
-    button.setAttribute('aria-describedby', tooltip.id);
+  function mountContextSelector(model) {
     const parent = model.parentElement;
     const originalStyle = parent.getAttribute('style');
     parent.style.display = 'flex';
     parent.style.alignItems = 'center';
-    parent.insertBefore(button, model);
+    const state = {model,selector:null,stats:null,id:null,service:null,provider:null,subscription:null};
     function selectWindow(window){
       const family=state.contextFamily;
       if (!family || !state.selector.options.some(option=>option.value===window)) return;
       rememberWindow(family,window);
-      refreshMeters();
+      refreshContextSelectors();
     }
-    let selector=createContextSelector(document,selectWindow,[],language==='zh-CN'?'默认':'Default');
-    parent.insertBefore(selector,model);
-    const state = {model,button,selector,tooltip,stats:null,id:null,service:null,provider:null,subscription:null,
-      pinned:false,parent,originalStyle,changedAt:0};
-    let menuKey,renderKey;
+    let menuKey;
     state.setChoices=choices=>{
       const key=JSON.stringify([language,choices?.options]);
       if(menuKey===key)return;
       menuKey=key;
-      const replacement=createContextSelector(document,selectWindow,choices?.options??[],language==='zh-CN'?'默认':'Default');
-      selector.disposeMenu();selector.replaceWith(replacement);selector=replacement;state.selector=selector;
-    };
-
-    function show() {
-      tooltip.hidden = false;
-      const rect = button.getBoundingClientRect();
-      const width = Math.min(286, tooltip.offsetWidth);
-      tooltip.style.left = `${Math.max(8, Math.min(rect.left - 8, innerWidth - width - 12))}px`;
-      tooltip.style.top = `${Math.max(8, rect.top - tooltip.offsetHeight - 8)}px`;
-    }
-    function hide() { if (!state.pinned) tooltip.hidden = true; }
-    button.addEventListener('mouseenter', show);
-    button.addEventListener('mouseleave', hide);
-    button.addEventListener('focus', show);
-    button.addEventListener('blur', () => {state.pinned=false; hide();});
-    button.addEventListener('click', e => {e.stopPropagation();state.pinned=!state.pinned;state.pinned?show():hide();});
-    button.addEventListener('keydown', e => {if(e.key==='Escape'){state.pinned=false;hide();e.stopPropagation();}});
-    state.render = () => {
-      const stats=state.stats;
-      const zh = language === 'zh-CN';
+      const zh=language==='zh-CN';
+      const selector=createContextSelector(document,selectWindow,choices?.options??[],zh?'默认':'Default');
       selector.setLabel(zh?'上下文长度':'Context window');
       selector.title=zh?'上下文长度':'Context window';
-      const sent=recentRequests.get(state.id)?.at(-1);
-      const hint=contextHint(stats,state.option,sent,state.intent,state.pendingDefault,state.changedAt,zh);
-      state.hint=hint;
-      const key=JSON.stringify([language,stats,hint]);
-      if(renderKey===key)return;
-      renderKey=key;
-      const percent = stats?.percent.toFixed(1);
-      button.dataset.used = stats?.used ?? '';
-      button.dataset.limit = stats?.limit ?? '';
-      button.dataset.percent = percent ?? '';
-      button.setAttribute('aria-label', stats ? (zh ? `上下文已用 ${percent}%` : `Context used: ${percent}%`) : (zh ? '上下文用量：暂无统计' : 'Context usage: no statistics yet'));
-      progress.style.strokeDashoffset = String(circumference * (1 - Math.min(1, Math.max(0, (stats?.percent ?? 0) / 100))));
-      button.style.color=meterColor(stats?.percent);
-      renderContextDetails(tooltip,stats,hint,zh);
-      if(!tooltip.hidden)show();
+      state.selector?.disposeMenu();
+      state.selector?.remove();
+      parent.insertBefore(selector,model);
+      state.selector=selector;
     };
     state.disconnect = () => {
       state.subscription?.dispose?.();
@@ -1611,22 +1545,24 @@
       state.subscription=null;state.provider=null;state.ownsProvider=false;
     };
     state.dispose = () => {
-      state.disconnect();state.selectionUnsubscribe?.();button.remove();selector.disposeMenu();selector.remove();tooltip.remove();
-      if(parent.isConnected){if(originalStyle===null)parent.removeAttribute('style');else parent.setAttribute('style',originalStyle);}
+      state.disconnect();state.selectionUnsubscribe?.();state.selector?.disposeMenu();state.selector?.remove();
+      if(originalStyle===null)parent.removeAttribute('style');else parent.setAttribute('style',originalStyle);
     };
-    state.render();
     return state;
   }
 
-  function refreshMeters() {
+  function refreshContextSelectors() {
     presentationExpected=false;
     if(!style.isConnected)document.head.appendChild(style);
     const models = Array.from(document.querySelectorAll('[data-testid="model-selector-trigger"], [aria-label^="Select model, current:"], [aria-label^="选择模型，当前："]'));
     for (const [model, state] of controllers) {
-      if (!model.isConnected || !state.button.isConnected || !state.selector.isConnected || !state.tooltip.isConnected || !models.includes(model)) {state.dispose();controllers.delete(model);}
+      if (!model.isConnected || !state.selector?.isConnected ||
+          state.selector.parentElement!==model.parentElement || !models.includes(model)) {
+        state.dispose();controllers.delete(model);
+      }
     }
     for (const model of models) {
-      const state=controllers.get(model) ?? makeMeter(model);
+      const state=controllers.get(model) ?? mountContextSelector(model);
       controllers.set(model,state);
       const {conversation,service,features,models,selector,store,manager}=providersFor(model);
       state.thinkingEffortHidden=showThinkingEffort(features);
@@ -1641,23 +1577,19 @@
           state.selectionSnapshot=next;
           if(state.selectionRefreshPending)return;
           state.selectionRefreshPending=true;
-          queueMicrotask(()=>{state.selectionRefreshPending=false;if(alive && model.isConnected)refreshMeters();});
+          queueMicrotask(()=>{state.selectionRefreshPending=false;if(alive && model.isConnected)refreshContextSelectors();});
         });
       }
       const nativeProvider=conversation?.cascadeContext.state.agentStateProvider;
       const nativeState=nativeProvider?.getState();
       const id=nativeState?.conversationId ?? '';
       const changedConversation=state.id!==id;
-      if(changedConversation){state.stats=null;state.windowSync=null;state.changedAt=0;state.pendingDefault=false;}
+      if(changedConversation){state.stats=null;state.windowSync=null;}
       const config=models?.getModelConfigForConversation?.(id)??selector?.selectedModel;
       state.modelConfig=config;
       const selection=modelSelection(config);
-      const {choices,option,intent}=selection;
+      const {choices,option}=selection;
       const family=choices?.family;
-      if (!changedConversation && state.intent!==undefined && state.intent!==intent) {
-        state.changedAt=Date.now();
-        state.pendingDefault=option?.value==='default' && state.option?.value!=='default';
-      }
       state.setChoices(choices);
       state.contextFamily=family;
       if(id&&family)presentationExpected=true;
@@ -1680,26 +1612,24 @@
         const picked=sync.save!==undefined&&choices.options.find(candidate=>candidate.nativeValue===sync.save);
         if(picked){
           rememberWindow(family,picked.value);
-          queueMicrotask(()=>{if(alive)refreshMeters();});
+          queueMicrotask(()=>{if(alive)refreshContextSelectors();});
         }
       }else{
         state.windowSync=null;
       }
-      state.intent=intent;
-      state.option=option;
       state.choiceSource=choices?.source;
       state.selectedWindow=option?.value??null;
       state.selector.setValue(state.selectedWindow??'');
       state.contextSelectorReady=!state.selector.hidden && !state.selector.disabled && !!state.selector.value && state.selector.isConnected && state.selector.menuHealthy();
       state.contextSelectorEnabled=state.contextSelectorReady;
-      if(!changedConversation && state.service===service && state.nativeProvider===nativeProvider){state.render();continue;}
-      state.disconnect();state.id=id;state.service=service;state.nativeProvider=nativeProvider;state.stats=null;state.render();
+      if(!changedConversation && state.service===service && state.nativeProvider===nativeProvider)continue;
+      state.disconnect();state.id=id;state.service=service;state.nativeProvider=nativeProvider;state.stats=null;
       if(!id)continue;
       try{
         state.provider=service?.createAgentStateProviderForConvo?.(id,{
           initialStepsSlice:{startIndex:-8},initialGeneratorMetadatasSlice:{startIndex:-3},
           initialExecutorMetadatasSlice:{startIndex:-1},trajectoryVerbosity:3,
-          onError:error=>console.warn('[Antigravity context meter]',String(error))
+          onError:error=>console.warn('[Antigravity context statistics]',String(error))
         })??nativeProvider;
         state.ownsProvider=state.provider!==nativeProvider;
         const provider=state.provider;
@@ -1709,11 +1639,10 @@
           state.stats=contextStats(slice);
           addStepCapabilities(slice);
           checkBackend(id,slice,state.stats);
-          state.render();
         };
         state.subscription=provider?.onDidChange(update);
         update(provider?.getState());
-      }catch(error){console.warn('[Antigravity context meter]',String(error));}
+      }catch(error){console.warn('[Antigravity context statistics]',String(error));}
     }
     refreshCapabilities([...modelAliases.keys()].sort().join('\n'));
     responseControls.refresh();
@@ -1740,13 +1669,13 @@
     document.documentElement.lang=language;
     localizeTree(document.body);
     const row=document.getElementById('ag-language-row');languageMenu?.disposeMenu();languageMenu=null;row?.remove();languageControl();
-    refreshMeters();
+    refreshContextSelectors();
   }
   function processPending() {
     scheduled=null;if(!alive)return;
     const nodes=Array.from(pending);pending.clear();
     for(const node of nodes)if(node.isConnected)localizeTree(node);
-    refreshMeters();languageControl();
+    refreshContextSelectors();languageControl();
   }
   const observer=new MutationObserver(records=>{
     for(const record of records){
@@ -1761,11 +1690,11 @@
   });
   document.documentElement.lang=language;
   await persistPreferences();
-  localizeTree(document.body);refreshMeters();languageControl();
+  localizeTree(document.body);refreshContextSelectors();languageControl();
   global.addEventListener('storage',syncLocalWindows);
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder','data-placeholder','data-context-window']});
-  const timer=setInterval(refreshMeters,1800);
-  global.__antigravityEnhancements={version:'persistent-9.0.2',contextStats,setLanguage,
+  const timer=setInterval(refreshContextSelectors,1800);
+  global.__antigravityEnhancements={version:'persistent-10.0.0',contextStats,setLanguage,
     inspect:()=>({language,fonts,responseCleanup:presentationStatus(),requestPolicy:{
       installed:requestTransport.healthy()||Array.from(requestPolicies.values()).some(p=>p.healthy()),
       catalogModels:modelCapabilities.size,stepModels:stepCapabilities.size,families:[...new Set([...modelConfigs.values()].map(m=>contextFamily(m)).filter(Boolean))],
@@ -1775,7 +1704,7 @@
       contextFamily:s.contextFamily,contextSelectorEnabled:s.contextSelectorEnabled,contextSelectorRequired:!!s.contextFamily,
       contextSelectorReady:s.contextSelectorReady,choiceSource:s.choiceSource,
       contextSelector:{visible:!!s.selector.getClientRects().length,disabled:s.selector.disabled,tagName:s.selector.tagName,menuStyled:s.selector.menuHealthy(),options:s.selector.options.map(o=>o.value),besideModel:s.selector.parentElement===s.model.parentElement},
-      selectedWindow:s.selectedWindow,windowSync:s.windowSync,stats:s.stats,hint:s.hint})),dictionaryEntries:Object.keys(translations).length}),
+      selectedWindow:s.selectedWindow,windowSync:s.windowSync,stats:s.stats})),dictionaryEntries:Object.keys(translations).length}),
     dispose(){
       alive=false;observer.disconnect();clearInterval(timer);clearTimeout(scheduled);global.removeEventListener('storage',syncLocalWindows);
       requestTransport.dispose();for(const p of requestPolicies.values())p.dispose();requestPolicies.clear();

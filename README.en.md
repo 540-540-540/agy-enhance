@@ -6,16 +6,17 @@
 
 <p align="left">
   <a href="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml"><img src="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/version-persistent--10.0.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.36.0%2B-success" alt="Antigravity Compatibility" />
+  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.38.0%2B-success" alt="Antigravity Compatibility" />
   <img src="https://img.shields.io/badge/binary%20patch-none%20(safe)-brightgreen" alt="Zero Binary Patch" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
 
-A lightweight, update-resilient enhancement suite for **Google Antigravity Desktop (Windows)**. Built around an externalized loader architecture so official client updates automatically self-heal without losing your setup.
+A lightweight, update-resilient enhancement suite for **Google Antigravity Desktop (Windows)** (`v2.38.0+` ready). Built around an externalized loader architecture so official client updates automatically self-heal without losing your setup.
 
 <p align="center">
-  <img src="./assets/preview-context.png" width="96%" alt="Context window 3D breakdown and dynamic max selector" />
+  <img src="./assets/preview-context.png" width="96%" alt="Dynamic context window selector and localized native 2.38 Context & Quota panel" />
 </p>
 <p align="center">
   <img src="./assets/preview-settings-zh.png" width="96%" alt="Full Chinese localization and live language switch" />
@@ -25,26 +26,25 @@ A lightweight, update-resilient enhancement suite for **Google Antigravity Deskt
 
 ## 🤖 Zero-Effort Setup via Any AI Coding Agent
 
-Drop the `.zip` archive (or extracted folder) into **Codex, Claude Code, Cursor, or Antigravity** and paste:
+Send the repository URL (or extracted `.zip`) to **Codex, Claude Code, Cursor, or Antigravity**:
 
 ```text
-Please read AGENTS.md in this archive, inspect my local environment, install and configure the Antigravity enhancements automatically, and run the verification suite.
+Please clone or download https://github.com/540-540-540/agy-enhance, read AGENTS.md, inspect my local environment, install and configure the enhancements automatically, and run the verification suite.
 ```
 
 ---
 
 ## ✨ Key Features
 
-1. **Full Chinese Localization (`zh-CN` / `en` Live Toggle)**:
-   - 1,570+ curated UI strings + precompiled dynamic patterns covering Settings, Permissions, Shortcuts, Worktrees, MCP/Hooks, Windows native top menu bar (`文件 | 编辑 | 视图 | 窗口 | 帮助`), and system tray.
-   - `O(1)` case- and punctuation-normalized lookup + 10,000-entry LRU cache to survive upstream Title/Sentence case shifts across Antigravity updates without touching code blocks, Markdown, terminals, or file paths.
-2. **Compact Context Window Ring & 3D Breakdown Tooltip**:
-   - Minimal `18×18` progress ring next to the model picker (`85%` amber / `95%` red warning thresholds) with hover/click-to-pin tooltip displaying compact `K / M` totals (`321.2K / 786.4K`), structured **Input / Cache Read / Output** breakdown, and pending-turn limit hints.
-3. **Dynamic Max Context Window Selection & Thinking Effort Unlock**:
-   - Restores the native **Thinking effort** (`Low / Medium / High / Extra High`) picker hidden by default in Antigravity `2.36.0+` across both the main model selector and Orchestrator selector.
-   - Queries host `GetAvailableModels` + `step.metadata.modelInfo` (`maxTokens - maxOutputTokens`) to automatically compute and select the maximum safe context window for current and future Gemini / Orchestrator models (`[Default, 256K, 512K, Max]`), backed by dual-channel `SendUserCascadeMessage` injection and automatic server-cap calibration.
-4. **Zero Binary Modification & Automatic Update Recovery**:
-   - Never touches `language_server.exe`. Stores all UI assets externally under `~/.antigravity/user-enhancements`, backs up untouched `app-<version>.original.asar`, and seamlessly re-applies the 1-line loader hook across official updates.
+1. **Comprehensive Chinese Localization (`zh-CN` / `en` Live Reversible Toggle)**:
+   - **1,830+ curated strings + dynamic rules** covering onboarding, conversation chrome, compaction notices, settings, permissions, shortcuts, Chrome cookie import, Banked Resets, Windows native top menu bar (`文件 | 编辑 | 视图 | 窗口 | 帮助`), and system tray.
+   - **100% localized `2.38+` Native Context & Quota Indicator**: seamlessly translates React split-text nodes (`72% 已用`, `566.3K / 786.4K tokens`, `85% 剩余`) and quota reset timers (`5 小时限额，3 小时 20 分钟后重置`) with full reversible English restore, avoiding duplicate toolbar rings.
+   - Strict DOM isolation ensures user prompts, AI Markdown replies, thinking streams, code blocks, terminals, and file paths are never altered.
+2. **Dynamic Max Context Window Selection & Thinking Effort Unlock**:
+   - Queries host `GetAvailableModels` + `step.metadata.modelInfo` (`maxTokens - maxOutputTokens`) to automatically compute and select the maximum safe context window (`[Default, 256K, 512K, Max]`) for current and future Gemini / Orchestrator models via dual-channel `SendUserCascadeMessage` injection.
+   - Restores the native **Thinking effort** (`Low / Medium / High / Extra High`) picker hidden by default in Antigravity `2.36.0+`.
+3. **Zero Binary Modification & Automatic Update Recovery**:
+   - Never touches `language_server.exe`. Stores all UI assets externally under `~/.antigravity/user-enhancements`, backs up untouched `app-<version>.original.asar`, and automatically re-applies the 1-line loader hook across official updates.
 
 ---
 
@@ -62,7 +62,7 @@ python install.py --install --yes
 # Inspect live status
 python install.py --status
 
-# Run zero-dependency regression tests (Node.js >= 18)
+# Run zero-dependency regression tests (16 groups, Node.js >= 18)
 node tests/verify.cjs
 
 # Lossless uninstall & restore stock app.asar (close Antigravity first)
