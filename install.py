@@ -499,8 +499,12 @@ def remove_patch_preference() -> None:
 def do_uninstall(args) -> int:
     target = args.target_dir.expanduser().absolute()
     try:
-        if not target.is_dir() or target.resolve() != target or is_link(target) or target == REPO_ROOT.resolve():
-            raise ValueError("未找到独立的补丁目录，或目标是链接或源码目录。")
+        if not target.is_dir() or any(is_link(p) for p in (target, *target.parents)):
+            raise ValueError("补丁目录不存在或路径包含链接。")
+        # The installer stores long Windows paths, even when the caller used an 8.3 alias.
+        target = target.resolve()
+        if target == REPO_ROOT.resolve():
+            raise ValueError("不能将源码目录作为卸载目标。")
         cfg_file = target / "config.json"
         if (not cfg_file.is_file() or is_link(cfg_file) or not (target / "bootstrap.cjs").is_file()
                 or is_link(target / "bootstrap.cjs")):

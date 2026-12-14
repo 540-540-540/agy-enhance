@@ -38,7 +38,7 @@ class UninstallTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
         self.app = root / "Antigravity"
         self.roaming = root / "Roaming"
         self.storage = self.roaming / "Antigravity/app_storage.json"
@@ -46,12 +46,12 @@ class UninstallTests(unittest.TestCase):
             "codex.antigravity.enhancementPreferences": "{}",
             "other.setting": "keep",
         }))
-        self.target = root / "user-enhancements"
+        self.target = Path(temp.name) / "user-enhancements"
         self.target.mkdir()
         self.asar = self.app / "resources/app.asar"
         self.asar.parent.mkdir(parents=True)
         self.asar.write_bytes(stock_archive())
-        maintain.restore(self.asar, root=self.target)
+        maintain.restore(self.asar, root=self.target.resolve())
         self.assertTrue(install.inspect_asar(self.asar, maintain)["hooked"])
         self.backup = self.target / "backups/app-2.40.0.original.asar"
         self.original = self.backup.read_bytes()
@@ -75,14 +75,15 @@ class UninstallTests(unittest.TestCase):
             redirect_stdout(output),
         ):
             code = install.do_uninstall(args)
-        self.assertEqual(json.loads(output.getvalue())["ok"], code == 0)
+        self.result = json.loads(output.getvalue())
+        self.assertEqual(self.result["ok"], code == 0)
         return code
 
     def test_full_uninstall_removes_only_owned_files(self):
         keep = {"personal.txt", "backups/notes.txt"}
         for name in keep:
             (self.target / name).write_bytes(b"keep")
-        self.assertEqual(self.uninstall(), 0)
+        self.assertEqual(self.uninstall(), 0, self.result)
         self.assertEqual(self.asar.read_bytes(), self.original)
         remaining = {p.relative_to(self.target).as_posix(): p.read_bytes()
                      for p in self.target.rglob("*") if p.is_file()}
@@ -90,7 +91,7 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(install.load_json(self.storage), {"other.setting": "keep"})
 
     def test_uninstall_without_purge_keeps_preferences(self):
-        self.assertEqual(self.uninstall(purge=False), 0)
+        self.assertEqual(self.uninstall(purge=False), 0, self.result)
         self.assertEqual(self.asar.read_bytes(), self.original)
         self.assertEqual((self.target / "preferences.json").read_bytes(), b"{}")
         self.assertIn("codex.antigravity.enhancementPreferences", install.load_json(self.storage))
@@ -113,7 +114,7 @@ class UninstallTests(unittest.TestCase):
 
     def test_missing_backup_removes_only_the_loader(self):
         self.backup.unlink()
-        self.assertEqual(self.uninstall(), 0)
+        self.assertEqual(self.uninstall(), 0, self.result)
         self.assertFalse(self.target.exists())
         before = maintain.read_archive(self.original)[1]
         after = maintain.read_archive(self.asar.read_bytes())[1]
