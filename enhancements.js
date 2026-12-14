@@ -1086,7 +1086,7 @@
   })();
   if (typeof module !== 'undefined' && module.exports) module.exports = {contextStats,translateText,modelSelectionAdapter,
     providersFor,enableContextSelector,showThinkingEffort,createMenuSelect,createContextSelector,contextFamily,contextChoices,selectedOption,
-    theoreticalContextMax,readModelCapabilities,migrateContextPreferences,formatCompactTokens,
+    theoreticalContextMax,readModelCapabilities,isCatalogOrigin,migrateContextPreferences,formatCompactTokens,
     windowSync,contextPolicy,installRequestPolicy,installRequestTransport,contextLimitRejected,matchBackendRequest,
     responseCleanupCore};
   if (typeof document === 'undefined') return;
@@ -1405,13 +1405,19 @@
       if (key) stepCapabilities.set(key,info);
     }
   }
+  // The loader already verified the live Hub origin. Never send a catalog
+  // request to a different origin, even if the page has a custom base URL.
+  function isCatalogOrigin(origin) {
+    return /^https:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(origin) ||
+      /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && Number(origin.split(':').pop())<=65535;
+  }
   function refreshCapabilities(signature) {
     if (signature===catalogSignature || Date.now()-lastCatalogProbe<10000) return;
     const csrf=global.__APP_CONFIG__?.csrfToken;
-    if (typeof csrf!=='string' || !csrf || !/^https:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(location.origin)) return;
+    if (typeof csrf!=='string' || !csrf || !isCatalogOrigin(location.origin)) return;
     catalogSignature=signature;
     lastCatalogProbe=Date.now();
-    void fetch(languageServerService+'GetAvailableModels',{method:'POST',redirect:'error',
+    void fetch(location.origin+languageServerService+'GetAvailableModels',{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json','Connect-Protocol-Version':'1','X-Codeium-Csrf-Token':csrf},
       body:JSON.stringify({forceRefresh:false}),signal:AbortSignal.timeout(8000)})
       .then(response=>response.ok?response.json():null).then(data=>{
@@ -1694,7 +1700,7 @@
   global.addEventListener('storage',syncLocalWindows);
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder','data-placeholder','data-context-window']});
   const timer=setInterval(refreshContextSelectors,1800);
-  global.__antigravityEnhancements={version:'persistent-10.0.0',contextStats,setLanguage,
+  global.__antigravityEnhancements={version:'persistent-10.0.1',contextStats,setLanguage,
     inspect:()=>({language,fonts,responseCleanup:presentationStatus(),requestPolicy:{
       installed:requestTransport.healthy()||Array.from(requestPolicies.values()).some(p=>p.healthy()),
       catalogModels:modelCapabilities.size,stepModels:stepCapabilities.size,families:[...new Set([...modelConfigs.values()].map(m=>contextFamily(m)).filter(Boolean))],

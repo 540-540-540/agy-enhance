@@ -238,8 +238,7 @@ def unhook_asar_in_place(data: bytes, maintain_mod) -> bytes | None:
 def scheduled_task_installed() -> bool:
     r = subprocess.run(
         ["schtasks", "/Query", "/TN", TASK_NAME],
-        capture_output=True,
-        text=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     return r.returncode == 0
 
@@ -410,7 +409,7 @@ def do_install(args) -> int:
         next_step = "安装已完成！直接启动（或重启一次）Antigravity 即可生效。"
     elif after_asar["hooked"] and env["antigravityRunning"]:
         asar_state = "already_hooked_reload_needed"
-        next_step = "增强文件已热更新至最新版本！在 Antigravity 中重新加载窗口或重启一次客户端即可应用全部改动。"
+        next_step = "增强文件已热更新至最新版本！请完全退出 Antigravity 再重新打开，使主进程读取新版加载器。"
     else:
         asar_state = "staged_auto_patch_on_close"
         next_step = (

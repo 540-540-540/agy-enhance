@@ -6,14 +6,14 @@
 
 <p align="left">
   <a href="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml"><img src="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/version-persistent--10.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-persistent--10.0.1-blue" alt="Version" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.38.0%2B-success" alt="Antigravity Compatibility" />
+  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.40.0-success" alt="Antigravity Compatibility" />
   <img src="https://img.shields.io/badge/binary%20patch-none%20(safe)-brightgreen" alt="Zero Binary Patch" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
 
-A lightweight, update-resilient enhancement suite for **Google Antigravity Desktop (Windows)** (`v2.38.0+` ready). Built around an externalized loader architecture so official client updates automatically self-heal without losing your setup.
+**10.0.1 supports Antigravity Desktop 2.40.0 on Windows.** The Hub now runs over local HTTP. The loader checks the active origin supplied by the app and keeps compatibility with older HTTPS clients. Fully quit and reopen Antigravity after upgrading. Reloading the window alone keeps the old main process running.
 
 <p align="center">
   <img src="./assets/preview-context.png" width="96%" alt="Dynamic context window selector and localized native 2.38 Context & Quota panel" />
@@ -62,7 +62,7 @@ python install.py --install --yes
 # Inspect live status
 python install.py --status
 
-# Run zero-dependency regression tests (16 groups, Node.js >= 18)
+# Run zero-dependency regression tests (19 groups, Node.js >= 18)
 node tests/verify.cjs
 
 # Lossless uninstall & restore stock app.asar (close Antigravity first)

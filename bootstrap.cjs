@@ -21,8 +21,10 @@ function loadSource() {
     .replace('/*__AG_CONTEXT_DEFAULTS__*/ {}', () => JSON.stringify(config.contextDefaults ?? {}))
     .replace('/*__AG_USER_PREFERENCES__*/ {}', () => JSON.stringify(readPreferences()));
 }
-function installationSource() {
-  return 'if(globalThis.nativeStorage?.getItems && globalThis.electronNative){'+loadSource()+'\n}';
+function installationSource(contents) {
+  const origin = applicationOrigin(contents);
+  if (!origin) return 'false';
+  return 'if(location.origin==='+JSON.stringify(origin)+' && globalThis.nativeStorage?.getItems && globalThis.electronNative){'+loadSource()+'\n}';
 }
 function formatError(error) {
   try {return error?.stack || error?.message || JSON.stringify(error) || String(error);}
@@ -295,13 +297,28 @@ function healthWarnings(result) {
   return warnings;
 }
 // AG_HEALTH_ISSUES_END
-function isApplicationPage(contents) {
+// Hub changed from HTTPS to HTTP in 2.40. Ask the running app for the
+// currently bound origin on each load, including language server restarts.
+function activeHubOrigin() {
+  const file=path.join(app.getAppPath(),'dist','authBootstrap.js');
+  if (!fs.existsSync(file)) return undefined;
+  const auth=require(file);
+  if (typeof auth.getActiveLsBaseUrl!=='function') return undefined;
+  return auth.getActiveLsBaseUrl() || null;
+}
+function applicationOrigin(contents, getOrigin=activeHubOrigin) {
   try {
-    if(contents.isDestroyed() || contents.hostWebContents || contents.getType?.()==='webview')return false;
+    if(contents.isDestroyed() || contents.hostWebContents || contents.getType?.()==='webview')return;
     const url=new URL(contents.getURL());
-    return url.protocol==='https:' && ['127.0.0.1','localhost','[::1]'].includes(url.hostname);
-  }
-  catch {return false;}
+    if(url.username || url.password || !['127.0.0.1','localhost','[::1]'].includes(url.hostname))return;
+    if(url.protocol!=='https:' && !(url.protocol==='http:' && url.hostname==='127.0.0.1' && Number(url.port)>0))return;
+    const active=getOrigin();
+    // Only legacy HTTPS clients may lack the app's active-origin API.
+    if(active===undefined ? url.protocol==='https:' : active===url.origin)return url.origin;
+  } catch {return;}
+}
+function isApplicationPage(contents) {
+  return !!applicationOrigin(contents);
 }
 function notifyCompatibility(issues) {
   const file=path.join(root,'compatibility-notice.json');
@@ -352,7 +369,7 @@ async function report(contents) {
     if(issues.length && ready && Date.now()-guard.lastRepair>=10000) {
       if(guard.attempts<3) {
         guard.attempts++;guard.lastRepair=Date.now();
-        await contents.executeJavaScript(installationSource());
+        await contents.executeJavaScript(installationSource(contents));
         log('Automatic UI recovery '+guard.attempts+': '+issues.join('、'));
       } else notifyCompatibility(issues);
     }
@@ -369,7 +386,8 @@ function attachContents(contents) {
     reports.delete(contents);
     guards.set(contents,{started:Date.now(),attempts:0,lastRepair:0,busy:false});
     try {
-      await contents.executeJavaScript(installationSource());
+      await contents.executeJavaScript(installationSource(contents));
+      if(!isApplicationPage(contents))return;
       log('UI loaded for '+app.getVersion());
       setTimeout(() => void report(contents), 3000).unref();
     } catch(error) {log('install: '+formatError(error));}
@@ -422,3 +440,4 @@ log('Loader started '+app.getVersion());
 module.exports.healthIssues=healthIssues;
 module.exports.healthWarnings=healthWarnings;
 module.exports.translateLabel=translateLabel;
+module.exports.applicationOrigin=applicationOrigin;

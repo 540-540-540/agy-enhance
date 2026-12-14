@@ -1,6 +1,6 @@
 'use strict';
 /*
- * persistent-10.0.0 跨环境零依赖回归验证套件。
+ * persistent-10.0.1 跨环境零依赖回归验证套件。
  * 同时支持在“源码仓库态（未安装）”与“已部署运行态（~/.antigravity/user-enhancements）”下直接执行：
  *   node tests/verify.cjs
  */
@@ -224,7 +224,7 @@ async function verifyLocalization() {
   const {globals, mutate} = domFixture(view);
   await runInNewContext(rendererSource, globals, {filename: 'enhancements.dom-fixture.js'});
   const live = globals.__antigravityEnhancements;
-  assert.equal(live.version, 'persistent-10.0.0');
+  assert.equal(live.version, 'persistent-10.0.1');
   try {
     assert.equal(indicator.getAttribute('aria-label'), '上下文窗口已用 72%');
     assert.equal(used.textContent, '72% 已用');
@@ -405,12 +405,53 @@ async function verify() {
     .replace("readJSON(path.join(root, 'config.json'))", "(() => { try { return readJSON(path.join(root, 'config.json')); } catch { return readJSON(path.join(root, 'config.example.json')); } })()")
     .replace("readJSON(path.join(root, 'ui-fonts.json'))", "(() => { try { return readJSON(path.join(root, 'ui-fonts.json')); } catch { return readJSON(path.join(root, 'ui-fonts.default.json')); } })()");
   const bootstrapModule = {exports: {}};
-  const electron = {app: {on() {}, getVersion: () => '2.38.0'}, ipcMain: {handle() {}}};
+  const events = {};
+  let hub = 'http://127.0.0.1:43210';
+  const electron = {app: {on(name, cb) {events[name]=cb;}, getVersion: () => '2.40.0', getAppPath: () => root},
+    ipcMain: {handle() {}}};
+  const authFile = path.join(root, 'dist', 'authBootstrap.js');
+  const mockFs = {...fs, existsSync: f => f===authFile || fs.existsSync(f), appendFileSync() {}};
   const requireFromBootstrap = createRequire(bootstrapPath);
   new Function('module', 'require', '__dirname', 'setInterval', sanitizedBootstrap)(
-    bootstrapModule, name => name === 'electron' ? electron : requireFromBootstrap(name), root, () => ({unref() {}})
+    bootstrapModule, name => name === 'electron' ? electron : name === 'fs' ? mockFs :
+      name === authFile ? {getActiveLsBaseUrl: () => hub} : requireFromBootstrap(name), root, () => ({unref() {}})
   );
   const bootstrap = bootstrapModule.exports;
+  const page = (url, extra={}) => ({isDestroyed: () => false, getURL: () => url, ...extra});
+  const origin = bootstrap.applicationOrigin;
+  assert.equal(origin(page(hub + '/#t=fixture')),hub);
+  for (const invalid of ['http://127.0.0.1:43211','http://localhost:43210','http://127.0.0.1',
+    'http://127.0.0.1.example.org:43210','http://user@127.0.0.1:43210','https://127.0.0.1:43210','about:blank']) {
+    assert.equal(origin(page(invalid)),undefined);
+  }
+  for (const extra of [{hostWebContents:{}},{getType:()=> 'webview'},{isDestroyed:()=>true}])
+    assert.equal(origin(page(hub,extra)),undefined);
+  const oldHub = hub;
+  hub = undefined;
+  assert.equal(origin(page(oldHub)),undefined);
+  assert.equal(origin(page(oldHub),()=>undefined),undefined);
+  assert.equal(origin(page('https://localhost:43210'),()=>undefined),'https://localhost:43210');
+  hub = 'http://127.0.0.1:43211';
+  assert.equal(origin(page(oldHub)),undefined);
+  assert.equal(origin(page(hub)),hub);
+  ok('2.40 仅接受当前 Hub，隔离其他端口与访客页面，兼容旧版 HTTPS');
+
+  let onLoad, injected;
+  const contents=page(hub+'/#t=fixture',{on(name,cb){if(name==='did-finish-load')onLoad=cb;},
+    async executeJavaScript(code){injected=code;}});
+  events['web-contents-created']({},contents);
+  await onLoad();
+  assert.ok(injected.includes(JSON.stringify(hub)));
+  assert.ok(!injected.includes('#t=fixture'));
+  const wrong = {location:{origin:oldHub},nativeStorage:{getItems(){}},electronNative:{}};
+  runInNewContext(injected,wrong);
+  assert.equal(wrong.__antigravityEnhancements,undefined);
+  assert.ok(enhancement.isCatalogOrigin(hub));
+  assert.ok(enhancement.isCatalogOrigin('https://[::1]:5678'));
+  for(const url of ['http://localhost:1234','http://127.0.0.1:0','http://127.0.0.1:65536','http://example.org:43211'])
+    assert.equal(enhancement.isCatalogOrigin(url),false);
+  ok('加载器绑定来源并排除地址片段，模型上限查询支持 2.40');
+
   for (const label of caseLabels) {
     assert.equal(bootstrap.translateLabel(label), enhancement.translateText(label), '双进程归一化结果不一致：' + label);
   }
@@ -469,6 +510,22 @@ from pathlib import Path
 root = Path(${JSON.stringify(root.replace(/\\/g, '/'))})
 sys.path.insert(0, str(root))
 import maintain
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+with TemporaryDirectory() as folder:
+    user_data = Path(folder)
+    log = user_data / 'logs' / 'main.log'
+    log.parent.mkdir()
+    def accepted(url):
+        return maintain.recovery_origin_allowed(urlsplit(url), user_data)
+    url = 'http://127.0.0.1:43210'
+    assert not accepted(url)
+    log.write_text('[AuthBootstrap] Loading Hub window URL: ' + url + '/#t=REDACTED')
+    assert accepted(url) and accepted('https://localhost:43210')
+    assert not accepted(url[:-1]) and not accepted('http://localhost:43210')
+    assert not accepted('http://127.0.0.1:43211') and not accepted('http://user@127.0.0.1:43210')
+    log.write_text('Shutting down language server')
+    assert not accepted(url)
 
 backup_str = ${JSON.stringify(latestBackup.replace(/\\/g, '/'))}
 backup_path = Path(backup_str) if backup_str else None
@@ -476,7 +533,7 @@ if backup_path and backup_path.is_file():
     data = backup_path.read_bytes()
     mode = 'real-backup'
 else:
-    pkg = json.dumps({'name': 'antigravity', 'version': '2.38.0', 'main': 'dist/main.js'}).encode('utf-8')
+    pkg = json.dumps({'name': 'antigravity', 'version': '2.40.0', 'main': 'dist/main.js'}).encode('utf-8')
     main_js = b'"use strict";\\nconst { app } = require("electron");\\n'
     preload_js = b'const { contextBridge } = require("electron"); globalThis.nativeStorage = {}; globalThis.electronNative = {};'
     def sha_meta(buf):
@@ -507,8 +564,9 @@ print(json.dumps({'ok': True, 'mode': mode, 'version': version}))
   assert.equal(archive.status, 0, 'maintain.build_archive 校验失败：' + (archive.stderr || ''));
   const result = JSON.parse(archive.stdout.trim().split(/\r?\n/).pop());
   assert.equal(result.ok, true);
+  ok('后台恢复仅匹配最近一次 Hub 启动的 HTTP 端口');
   ok(`maintain.build_archive 无损打包与幂等校验（${result.mode} · v${result.version}）`);
-  console.log(`OK persistent-10.0.0 verify: ${passed} groups passed`);
+  console.log(`OK persistent-10.0.1 verify: ${passed} groups passed`);
 }
 
 verify().catch(error => {

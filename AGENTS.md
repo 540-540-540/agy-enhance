@@ -6,7 +6,7 @@
 
 ## 1. 环境要求与安全边界
 
-- **适用系统**：Windows 10 / 11 (x64)，已安装 Google Antigravity 桌面独立客户端（Standalone Desktop，已验证支持 `2.25.0` ~ `2.38.0+`）。
+- **适用系统**：Windows 10 / 11 (x64)，已安装 Google Antigravity 桌面独立客户端（Standalone Desktop，已验证支持 `2.25.0` ~ `2.40.0`）。
 - **运行依赖**：本机需有 **Python 3.9+**（标准库即可，无需 `pip install` 任何第三方包；自动化测试脚本可选使用 Node.js 18+）。
 - **核心安全原则**：
   1. 本插件**绝不修改 `language_server.exe` 二进制文件**，所有界面文件均外置存放在 `~/.antigravity/user-enhancements`，仅向 `resources/app.asar` 的 `dist/main.js` 注入单行加载钩子并自动重算 SHA256 完整性校验与备份原版 `.original.asar`。
@@ -54,7 +54,7 @@ python install.py --install --yes
    ```
 3. 根据返回的 `asarState` 如实告知用户下一步：
    - `"patched_ready"`：补丁已完整写入 `app.asar`，直接打开 Antigravity 即可使用。
-   - `"already_hooked_reload_needed"`：外置增强文件已热升级，在 Antigravity 中点击菜单 `视图 -> 重新加载窗口`（或重启一次）即可生效。
+   - `"already_hooked_reload_needed"`：外置增强文件已热升级，请完全退出 Antigravity 再重新打开，使主进程读取新版加载器。
    - `"staged_auto_patch_on_close"`：由于 Antigravity 当前正开着，外置文件与后台守护均已就绪；请用户**正常关闭一次 Antigravity 等待 3 秒后再重新打开**，守护进程会自动完成首次挂载。
 
 ---

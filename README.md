@@ -6,14 +6,16 @@
 
 <p align="left">
   <a href="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml"><img src="https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/version-persistent--10.0.0-blue" alt="Version" />
+  <img src="https://img.shields.io/badge/version-persistent--10.0.1-blue" alt="Version" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="Platform" />
-  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.38.0%2B-success" alt="Antigravity Compatibility" />
+  <img src="https://img.shields.io/badge/Antigravity-2.25%20~%202.40.0-success" alt="Antigravity Compatibility" />
   <img src="https://img.shields.io/badge/binary%20patch-none%20(safe)-brightgreen" alt="Zero Binary Patch" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
 </p>
 
-专为 **Google Antigravity 桌面客户端（Windows）** 打造的轻量、长效、官方自动更新不失效的本地增强套件。针对最新 **`2.38.0+`** 深度适配，聚焦核心体验：**全界面无死角精校汉化（含 `2.38` 官方原生上下文与额度面板）**、**全模型动态最大上下文长度解锁与选择**、**恢复被隐藏的思考强度选择**。
+适用于 **Google Antigravity 桌面客户端（Windows）**。提供界面汉化、原生上下文与额度面板翻译、上下文长度选择和思考强度入口。模型实际可用的上下文长度由后端决定。
+
+**10.0.1 适配 Antigravity 2.40.0**。主窗口从 HTTPS 切换到了本机 HTTP。新版按应用当前报告的地址和端口加载，继续兼容旧版 HTTPS。升级后请完全退出 Antigravity 再重新打开，单独刷新窗口无法重新加载主进程。
 
 <p align="center">
   <img src="./assets/preview-context.png" width="96%" alt="动态上下文档位选择与 2.38 原生上下文及额度面板汉化预览" />
@@ -76,7 +78,7 @@ python install.py --install --yes
 # 3. 查看当前挂载状态与运行健康度
 python install.py --status
 
-# 4. 运行零依赖全链路回归测试套件（16 组断言，需 Node.js >= 18）
+# 4. 运行零依赖全链路回归测试套件（19 组断言，需 Node.js >= 18）
 node tests/verify.cjs
 
 # 5. 无损卸载并彻底恢复官方原版（请先关闭 Antigravity）

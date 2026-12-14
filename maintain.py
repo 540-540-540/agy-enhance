@@ -115,6 +115,30 @@ def write_watchdog_status(root, status):
     atomic_write(target, json.dumps(status, ensure_ascii=False, indent=2))
 
 
+def recovery_origin_allowed(url, user_data):
+    if url.username is not None or url.password is not None:
+        return False
+    if url.scheme == 'https':
+        return url.hostname in ('127.0.0.1', 'localhost', '::1')
+    if url.scheme != 'http' or url.hostname != '127.0.0.1':
+        return False
+    # No Electron module access in the fallback process. Restrict HTTP to
+    # the most recent Hub launch, then still verify bridge and UI in-page.
+    try:
+        if not url.port:
+            return False
+        with (user_data / 'logs' / 'main.log').open('rb') as log_file:
+            log_file.seek(max(0, log_file.seek(0, os.SEEK_END) - 65536))
+            for line in reversed(log_file.read().splitlines()):
+                if b'Shutting down language server' in line or b'Starting app (v' in line:
+                    return False
+                if b'[AuthBootstrap] Loading Hub window URL:' in line:
+                    return b'[AuthBootstrap] Loading Hub window URL: http://127.0.0.1:%d/' % url.port in line
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 def runtime_recovery(version, state, root=ROOT, user_data=None):
     """Recover a prematurely relaunched UI in place; leave ASAR for normal exit.
 
@@ -158,8 +182,7 @@ def runtime_recovery(version, state, root=ROOT, user_data=None):
     for target in targets:
         url = urlsplit(target.get('url', ''))
         endpoint = urlsplit(target.get('webSocketDebuggerUrl', ''))
-        if (target.get('type') != 'page' or url.scheme != 'https' or
-            url.hostname not in ('127.0.0.1', 'localhost', '::1') or
+        if (target.get('type') != 'page' or not recovery_origin_allowed(url, user_data) or
             endpoint.scheme != 'ws' or endpoint.hostname not in ('127.0.0.1', 'localhost', '::1') or
             endpoint.port != port or not endpoint.path.startswith('/devtools/page/')):
             continue
