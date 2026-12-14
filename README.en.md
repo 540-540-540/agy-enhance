@@ -36,7 +36,6 @@ Download https://github.com/540-540-540/agy-enhance, follow AGENTS.md, check my 
 
 - **Language** covers menus, settings, permission prompts and the native context and quota panel. Translation rules skip chat text, code and terminals.
 - **Context** choices are saved by model family. The picker uses model metadata and fallback rules. The service determines the effective limit.
-- **Thinking effort** is native to 2.40. Where available, turn off **Settings → Models → Guided model selection** to choose a level manually. The enhancement only intervenes when the client hides the picker. Options depend on the model.
 - **Fonts** can be set separately for the interface, code and terminal in `ui-fonts.json`. Fully restart the app after editing.
 
 <details>

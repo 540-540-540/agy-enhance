@@ -23,8 +23,8 @@
 
 ## 9.0.2 · 2026-11-28
 
-- 恢复 Antigravity 2.36 隐藏的思考强度菜单。
-- Restores the native thinking effort picker hidden in 2.36.
+- 适配 Antigravity 2.36 的原生模型菜单。
+- Updates compatibility with the native model menu in 2.36.
 
 [查看提交](https://github.com/540-540-540/agy-enhance/commit/83cb4b1)
 
