@@ -22,4 +22,6 @@
 
 ## 卸载
 
-完全退出客户端后运行 `python install.py --uninstall --yes`，再用 `--status` 验证 `asar.hooked` 为 `false` 并检查计划任务。默认保留增强目录。仅在用户明确要求删除整个目标目录并确认路径后，才使用 `--purge`。
+用户要求完全卸载时，确认客户端已正常退出，执行 `python install.py --uninstall --purge`。展示清理目标并由用户确认。用户已明确授权清理补丁设置和备份时，可加 `--yes`。若用户希望暂时停用并保留设置，省略 `--purge`。
+
+完成后用 `--status` 核对 `asar.hooked` 和 `scheduledTask` 为 `false`。完全卸载时还应核对 `targetInstalled` 为 `false`。若卸载失败，报告具体错误，不要直接删除增强目录。

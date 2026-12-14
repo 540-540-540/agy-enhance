@@ -52,15 +52,16 @@ python install.py --status
 
 **改了字体没有变化。** 编辑增强目录中的 `ui-fonts.json`，确认字体已安装，然后完全退出并重开。界面、代码和终端分别使用 `textFontFamily`、`codeFontFamily` 和 `terminalFontFamily`。语言和上下文偏好保存在 `preferences.json`。
 
-## 卸载并保留设置
+## 完全卸载
 
-完全退出客户端，双击本版 `uninstall.bat`，或运行以下命令。
+保存工作，完全退出 Antigravity。双击解压目录中的 `uninstall.bat`，或在该目录运行以下命令。
 
 ```powershell
-python install.py --uninstall --yes
-python install.py --status
+python install.py --uninstall --purge
 ```
 
-确认 `asar.hooked` 为 `false`，并检查 `scheduledTask`。增强目录仍保留时，`targetInstalled` 可能继续显示 `true`。如果找不到 ASAR 或仍显示已挂载，请保留备份并排查。
+核对路径，输入 `Y` 确认。直接按回车会取消。卸载器会停止后台守护、移除登录任务并移除客户端的补丁入口，验证成功后清理补丁程序、设置、日志和备份。用户无需手动准备还原文件。该目录下的其他文件、客户端对话和项目不参与清理。
 
-**仅在明确要清空增强目录时才使用 `--purge`。** 它会删除目标目录中的偏好、字体、日志、原版备份及其他文件。旧版卸载脚本可能默认带此参数。不要把共享目录或项目目录用作清理目标。
+如果提示客户端仍在运行、文件被占用或无法确认还原结果，请先解决报错，再重新运行卸载。不要直接删除增强目录。需要保留整套配置供重装时，可单独运行 `python install.py --uninstall` 停用补丁并保留目录。
+
+卸载后使用 `python install.py --status` 核对 `asar.hooked`、`scheduledTask`。完全卸载后 `targetInstalled` 也应为 `false`。

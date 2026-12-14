@@ -4,8 +4,8 @@
 
 ## main · 仓库维护 / Repository maintenance
 
-- 双击当前分支的 `uninstall.bat` 默认保留偏好和备份。旧版脚本可能会清空增强目录。
-- The uninstaller on main now keeps settings and backups by default.
+- 双击 `uninstall.bat` 并确认后完全卸载，验证客户端已还原后清理补丁文件和设置，保留无关文件。
+- The batch uninstaller now asks for confirmation and removes patch files and settings after verifying the client. Unrelated files are preserved.
 
 ## 10.0.1 · 2026-12-14
 

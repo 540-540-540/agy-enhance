@@ -23,3 +23,5 @@ jobs:
           python-version: '3.11'
       - name: Run zero-dependency verification suite
         run: node tests/verify.cjs
+      - name: Verify uninstall with synthetic app files
+        run: python -B -m unittest discover -s tests -p test_uninstall.py

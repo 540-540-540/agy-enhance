@@ -12,7 +12,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
+import tempfile
 import subprocess
 import sys
 
@@ -198,7 +200,7 @@ def inspect_asar(asar_path: Path, maintain_mod) -> dict:
     }
 
 
-def unhook_asar_in_place(data: bytes, maintain_mod) -> bytes | None:
+def unhook_asar_in_place(data: bytes, maintain_mod, loader: Path) -> bytes | None:
     """Losslessly strip the 1-line loader hook and recompute SHA256 if original backup is unavailable."""
     header, entries = maintain_mod.read_archive(data)
     pkg = json.loads(entries["package.json"][1])
@@ -206,14 +208,11 @@ def unhook_asar_in_place(data: bytes, maintain_mod) -> bytes | None:
     if not main or main not in entries:
         raise ValueError("Unsupported ASAR main entry")
     original_main = entries[main][1].decode("utf-8")
-    if MARKER not in original_main:
-        return None
-    cleaned = re.sub(
-        r"// ANTIGRAVITY_USER_ENHANCEMENTS_LOADER_V2\n[^\n]+\n",
-        "",
-        original_main,
-        count=1,
-    ).encode("utf-8")
+    hook = (MARKER + '\ntry { require(' + json.dumps(str(loader), ensure_ascii=True)
+            + ')(require("electron-updater").autoUpdater); } catch (error) { console.error("[Antigravity enhancements]", error); }\n')
+    if original_main.count(hook) != 1:
+        raise ValueError("无法确认加载入口属于当前补丁，已保留文件。")
+    cleaned = original_main.replace(hook, "", 1).encode("utf-8")
     payload = bytearray()
     for name, (entry, content) in sorted(entries.items(), key=lambda pair: int(pair[1][0]["offset"])):
         if name == main:
@@ -258,7 +257,7 @@ def register_scheduled_task(pythonw: Path, maintain_py: Path) -> tuple[bool, str
 def remove_scheduled_task() -> bool:
     if not scheduled_task_installed():
         return False
-    r = subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK_NAME], capture_output=True, text=True)
+    r = subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK_NAME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return r.returncode == 0
 
 
@@ -266,16 +265,15 @@ def stop_watchdog_processes(target_dir: Path) -> int:
     maintain_target = str((target_dir / "maintain.py").resolve()).lower().replace("'", "''")
     ps = (
         "$target = '" + maintain_target + "'; "
+        "$ErrorActionPreference = 'Stop'; "
+        r"""$pattern = '^\s*(?:"[^"]+"|\S+)\s+"?' + [regex]::Escape($target) + '"?\s+--watch\s*$'; """
         "$procs = Get-CimInstance Win32_Process -Filter \"Name = 'pythonw.exe' or Name = 'python.exe'\" "
-        "| Where-Object { $_.CommandLine -and $_.CommandLine.ToLower().Contains($target) -and $_.CommandLine.Contains('--watch') }; "
-        "$count = 0; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; $count++ }; "
+        "| Where-Object { $_.CommandLine -match $pattern }; "
+        "$count = 0; foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $count++ }; "
         "Write-Output $count"
     )
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=10)
-        return int((r.stdout.strip().splitlines() or ["0"])[-1])
-    except Exception:
-        return 0
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=15, check=True)
+    return int(r.stdout.strip())
 
 
 def start_watchdog_daemon(pythonw: Path, maintain_py: Path) -> None:
@@ -433,79 +431,141 @@ def do_install(args) -> int:
     return 0
 
 
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def clean_patch_files(target: Path) -> None:
+    """Only remove known installation artifacts. Never follow a junction or delete a tree."""
+    def clean(folder: Path, names) -> None:
+        for name in names:
+            path = folder / name
+            if path.is_file() and not is_link(path):
+                path.unlink()
+
+    def child_dirs(folder: Path) -> list[Path]:
+        return [p for p in folder.iterdir() if p.is_dir() and not is_link(p)]
+
+    def remove_empty(folder: Path) -> None:
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+    def clean_code(folder: Path) -> None:
+        for child in child_dirs(folder):
+            if child.name == "tests":
+                clean(child, ["verify.cjs"])
+                remove_empty(child)
+            elif child.name == "__pycache__":
+                clean(child, [p.name for p in child.glob("maintain.cpython-*.pyc")
+                              if re.fullmatch(r"maintain\.cpython-\d+(\.opt-\d+)?\.pyc", p.name)])
+                remove_empty(child)
+        clean(folder, [name for name in CORE_FILES if name != "bootstrap.cjs"])
+        clean(folder, ["bootstrap.cjs"])
+
+    for folder in child_dirs(target):
+        if folder.name != "backups":
+            continue
+        for saved in child_dirs(folder):
+            if re.fullmatch(r"(?:persistent-\d+\.\d+\.\d+-before-[\w.-]+|before-\d+\.\d+\.\d+-\d+(?:-\d+)?)", saved.name):
+                clean_code(saved)
+                remove_empty(saved)
+        clean(folder, [p.name for p in folder.iterdir()
+                       if re.fullmatch(r"app-\d+(?:\.\d+){1,3}(?:[-+][\w.-]+)?\.original\.asar", p.name)])
+        remove_empty(folder)
+    clean(target, ["runtime.log", "maintenance.log", "maintenance.lock", "status.json",
+                   "compatibility-notice.json", "ui-fonts.json", "preferences.json"])
+    clean_code(target)
+    clean(target, ["config.json"])
+    remove_empty(target)
+
+
+def remove_patch_preference() -> None:
+    storage = Path(os.environ["APPDATA"]) / "Antigravity" / "app_storage.json"
+    if not storage.is_file():
+        return
+    if is_link(storage) or is_link(storage.parent):
+        raise ValueError("用户存储路径是链接，已停止清理。")
+    original = storage.read_bytes()
+    data = json.loads(original)
+    key = "codex.antigravity.enhancementPreferences"
+    if not isinstance(data, dict) or key not in data:
+        return
+    del data[key]
+    if storage.read_bytes() != original:
+        raise ValueError("客户端设置正在变化，已停止清理。")
+    atomic_write_text(storage, json.dumps(data, ensure_ascii=True, allow_nan=False))
+
+
 def do_uninstall(args) -> int:
-    target = args.target_dir.expanduser().resolve()
-    cfg_file = target / "config.json"
-    app_dir = detect_antigravity_dir(args.app_dir)
-    asar_path = None
-    if cfg_file.is_file():
-        try:
-            asar_path = Path(load_json(cfg_file)["app"])
-        except Exception:
-            pass
-    if (not asar_path or not asar_path.is_file()) and app_dir:
-        asar_path = app_dir / "resources" / "app.asar"
+    target = args.target_dir.expanduser().absolute()
+    try:
+        if not target.is_dir() or target.resolve() != target or is_link(target) or target == REPO_ROOT.resolve():
+            raise ValueError("未找到独立的补丁目录，或目标是链接或源码目录。")
+        cfg_file = target / "config.json"
+        if (not cfg_file.is_file() or is_link(cfg_file) or not (target / "bootstrap.cjs").is_file()
+                or is_link(target / "bootstrap.cjs")):
+            raise ValueError("无法确认补丁目录，已停止卸载。")
+        app = Path(load_json(cfg_file)["app"])
+        if (not app.is_absolute() or not app.is_file() or app.name != "app.asar"
+                or app.parent.name != "resources" or is_link(app)):
+            raise ValueError("找不到原安装位置的 app.asar，已保留补丁文件。")
+        if args.app_dir and detect_antigravity_dir(args.app_dir) != app.parent.parent:
+            raise ValueError("指定客户端与补丁配置不匹配。")
+        maintain = load_maintain_module(REPO_ROOT / "maintain.py")
+        if maintain.app_running(maintain.process_names()):
+            raise ValueError("请先保存工作并完全退出 Antigravity。")
+        info = inspect_asar(app, maintain)
+        version = info["version"]
+        if info["name"] != "antigravity" or not re.fullmatch(maintain.VERSION_PATTERN, version):
+            raise ValueError("无法确认客户端版本。")
+        restored_from = "already_clean"
+        if info["hooked"]:
+            current = app.read_bytes()
+            backup = target / "backups" / f"app-{version}.original.asar"
+            restored = None
+            if backup.is_file() and not is_link(backup.parent) and not is_link(backup):
+                candidate = backup.read_bytes()
+                # Only replace the whole archive if the patch explains every difference.
+                if maintain.build_archive(candidate, target / "bootstrap.cjs")[0] == current:
+                    restored = candidate
+                    restored_from = str(backup)
+            if restored is None:
+                restored = unhook_asar_in_place(current, maintain, target / "bootstrap.cjs")
+                if not restored:
+                    raise ValueError("未能移除加载入口。")
+                restored_from = "surgical_unhook"
 
-    maintain_src = target / "maintain.py" if (target / "maintain.py").is_file() else (REPO_ROOT / "maintain.py")
-    maintain_mod = load_maintain_module(maintain_src)
-
-    if maintain_mod.app_running(maintain_mod.process_names()):
-        print(
-            json.dumps(
-                {
-                    "ok": False,
-                    "error": "Antigravity 正在运行中。请先关闭所有 Antigravity 窗口后再执行卸载还原，以免破坏运行中的 app.asar。",
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
+        stopped = stop_watchdog_processes(target)
+        task_removed = remove_scheduled_task()
+        if scheduled_task_installed():
+            raise ValueError("未能移除守护计划任务，请检查任务权限。")
+        if info["hooked"]:
+            with tempfile.NamedTemporaryFile(dir=app.parent, prefix="agy-", suffix=".restoring", delete=False) as f:
+                tmp = Path(f.name)
+            try:
+                tmp.write_bytes(restored)
+                if inspect_asar(tmp, maintain) != {**info, "hooked": False}:
+                    raise ValueError("还原文件校验失败。")
+                if maintain.app_running(maintain.process_names()) or app.read_bytes() != current:
+                    raise ValueError("客户端已重新打开或文件已变动，停止还原。")
+                os.replace(tmp, app)
+            finally:
+                tmp.unlink(missing_ok=True)
+        if inspect_asar(app, maintain) != {**info, "hooked": False} or maintain.app_running(maintain.process_names()):
+            raise ValueError("无法确认客户端已还原并退出，停止清理。")
+        if args.purge:
+            remove_patch_preference()
+            clean_patch_files(target)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, struct.error) as exc:
+        print(json.dumps({"ok": False, "action": "uninstall", "error": str(exc)}, ensure_ascii=False))
         return 1
 
-    stopped = stop_watchdog_processes(target)
-    task_removed = remove_scheduled_task()
-
-    restored_from = "already_clean"
-    if asar_path and asar_path.is_file():
-        info = inspect_asar(asar_path, maintain_mod)
-        if info["hooked"]:
-            backup = target / "backups" / f"app-{info['version']}.original.asar"
-            if backup.is_file():
-                b_info = inspect_asar(backup, maintain_mod)
-                if b_info["name"] == "antigravity" and not b_info["hooked"]:
-                    tmp = asar_path.with_name("app.asar.restoring")
-                    shutil.copy2(backup, tmp)
-                    os.replace(tmp, asar_path)
-                    restored_from = str(backup)
-            if restored_from == "already_clean":
-                unhooked = unhook_asar_in_place(asar_path.read_bytes(), maintain_mod)
-                if unhooked:
-                    tmp = asar_path.with_name("app.asar.restoring")
-                    tmp.write_bytes(unhooked)
-                    os.replace(tmp, asar_path)
-                    restored_from = "surgical_unhook"
-
-    purged = False
-    if args.purge and target.is_dir() and target != REPO_ROOT.resolve():
-        shutil.rmtree(target, ignore_errors=True)
-        purged = not target.exists()
-
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "action": "uninstall",
-                "asarPath": str(asar_path) if asar_path else None,
-                "restoredFrom": restored_from,
-                "stoppedWatchdogs": stopped,
-                "removedScheduledTask": task_removed,
-                "purgedTargetDir": purged,
-                "message": "已无损还原官方原版 app.asar 并停止后台守护进程。",
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    print(json.dumps({
+        "ok": True, "action": "uninstall", "asarPath": str(app), "restoredFrom": restored_from,
+        "stoppedWatchdogs": stopped, "removedScheduledTask": task_removed,
+        "purgedTargetDir": not target.exists(),
+        "message": "补丁已完全卸载，其他文件已保留。" if args.purge else "已移除加载入口和守护，保留增强目录。",
+    }, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -533,7 +593,7 @@ def main() -> int:
     parser.add_argument("--no-watchdog", action="store_true", help="安装后不立即拉起后台守护进程（供离线打包或 CI 沙箱测试使用）")
     parser.add_argument("--reset-fonts", action="store_true", help="重置 ui-fonts.json 为默认字体配置")
     parser.add_argument("--reset-preferences", action="store_true", help="重置 preferences.json 为默认最高档配置")
-    parser.add_argument("--purge", action="store_true", help="配合 --uninstall 使用，同时删除 ~/.antigravity/user-enhancements 目录")
+    parser.add_argument("--purge", action="store_true", help="卸载验证成功后清理补丁文件、偏好和备份，保留其他文件")
 
     args = parser.parse_args()
     if args.check or args.status or (not args.install and not args.uninstall):
@@ -550,6 +610,12 @@ def main() -> int:
     if args.install:
         return do_install(args)
     if args.uninstall:
+        if args.purge and not args.yes:
+            print("完全卸载将移除补丁、后台守护、补丁设置和备份。不会删除聊天记录或其他文件。")
+            print("补丁目录", args.target_dir.expanduser().absolute())
+            if not sys.stdin.isatty() or input("确认完全卸载？[y/N] ").strip().lower() != "y":
+                print("已取消，未进行任何更改。")
+                return 1
         return do_uninstall(args)
     return 0
 

@@ -14,6 +14,7 @@ Include versions, reproduction steps and the expected and actual results. For tr
 
 ```powershell
 node tests/verify.cjs
+python -B -m unittest discover -s tests -p test_uninstall.py
 git diff --check
 ```
 
