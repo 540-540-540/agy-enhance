@@ -1,0 +1,2 @@
+# Keep CRLF in the GitHub source ZIP for Windows cmd.exe.
+*.bat -text whitespace=cr-at-eol
