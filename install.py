@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-machine installer, status inspector, and lossless uninstaller for Antigravity User Enhancements."""
+"""Install, inspect or remove Antigravity User Enhancements on Windows."""
 from __future__ import annotations
 
 import argparse
@@ -312,6 +312,9 @@ def start_watchdog_daemon(pythonw: Path, maintain_py: Path) -> None:
 def collect_environment(args) -> dict:
     if sys.platform != "win32":
         return {"ok": False, "error": f"Unsupported OS: {sys.platform}. This package targets Windows 10/11 (x64)."}
+    if sys.version_info < (3, 10):
+        return {"ok": False, "python": sys.executable, "pythonVersion": sys.version.split()[0],
+                "error": "请使用 Python 3.10 或更高版本（含 pythonw.exe）。"}
 
     maintain_src = REPO_ROOT / "maintain.py"
     if not maintain_src.is_file():
@@ -393,7 +396,7 @@ def do_install(args) -> int:
         fonts_default = load_json(REPO_ROOT / "ui-fonts.default.json")
         atomic_write_text(fonts_target, json.dumps(fonts_default, ensure_ascii=False, indent=2) + "\n")
 
-    # Write preferences.json (keep existing valid family prefs unless --reset-preferences or missing)
+    # Preserve per-model and legacy preferences unless explicitly reset.
     prefs_target = target / "preferences.json"
     default_prefs = load_json(REPO_ROOT / "preferences.default.json")
     prefs = default_prefs
@@ -429,15 +432,17 @@ def do_install(args) -> int:
 
     if after_asar["hooked"] and not repair_result.get("pending"):
         asar_state = "patched_ready"
-        next_step = "安装已完成！直接启动（或重启一次）Antigravity 即可生效。"
+        next_step = "加载入口已就绪。启动 Antigravity 后运行 python install.py --status 检查运行状态。"
     elif after_asar["hooked"] and env["antigravityRunning"]:
         asar_state = "already_hooked_reload_needed"
-        next_step = "增强文件已热更新至最新版本！请完全退出 Antigravity 再重新打开，使主进程读取新版加载器。"
+        next_step = "补丁文件已更新。请保存工作，完全退出并重开 Antigravity，加载新版补丁。"
     else:
         asar_state = "staged_auto_patch_on_close"
-        next_step = (
-            "检测到 Antigravity 当前正在运行，为保护你正在进行的会话未强制杀进程。"
-            "所有文件与后台守护已就绪：只需正常关闭一次 Antigravity，后台守护会在 2 秒内自动完成注入，再重新打开即可生效！"
+        next_step = "补丁文件已部署。请保存工作并完全退出 Antigravity。"
+        next_step += (
+            "本次未启动守护进程，请在客户端关闭时重新运行安装命令。"
+            if args.no_watchdog else
+            "等待守护进程添加加载入口，运行 python install.py --status 确认 asar.hooked 为 true 后再打开客户端。"
         )
 
     summary = {
@@ -593,22 +598,22 @@ def do_uninstall(args) -> int:
         "ok": True, "action": "uninstall", "asarPath": str(app), "restoredFrom": restored_from,
         "stoppedWatchdogs": stopped, "removedScheduledTask": task_removed,
         "purgedTargetDir": not target.exists(),
-        "message": "补丁已完全卸载，其他文件已保留。" if args.purge else "已移除加载入口和守护，保留增强目录。",
+        "message": "已卸载并清理已识别的补丁文件、备份和客户端中的补丁偏好项。" if args.purge else "已移除加载入口和守护，保留增强目录。",
     }, ensure_ascii=False, indent=2))
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Antigravity User Enhancements 一键安装 / 状态诊断 / 无损还原工具"
+        description="Antigravity 桌面版增强补丁安装、诊断与卸载（Windows，Python 3.10+）"
     )
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="只读检测本机环境与安装路径（不修改任何文件）")
-    mode.add_argument("--install", action="store_true", help="安装或升级增强补丁并配置自动更新守护")
-    mode.add_argument("--status", action="store_true", help="查看当前补丁挂载与运行健康状态")
-    mode.add_argument("--uninstall", action="store_true", help="停止守护并无损还原官方原版 app.asar")
+    mode.add_argument("--check", action="store_true", help="检查 Python、客户端和补丁路径，预检结果见 JSON 中的 ok")
+    mode.add_argument("--install", action="store_true", help="安装或升级补丁，默认启动守护进程并尝试注册登录任务")
+    mode.add_argument("--status", action="store_true", help="查看加载入口和最近一次运行状态快照")
+    mode.add_argument("--uninstall", action="store_true", help="停止守护并移除 app.asar 中的加载入口，默认保留补丁目录")
 
-    parser.add_argument("--yes", "-y", action="store_true", help="免交互确认（供 AI 助手或自动化脚本调用）")
+    parser.add_argument("--yes", "-y", action="store_true", help="跳过完全卸载的确认提示")
     parser.add_argument("--app-dir", type=Path, help="手动指定 Antigravity 安装目录（自动探测失败时使用）")
     parser.add_argument(
         "--target-dir",
@@ -617,12 +622,12 @@ def main() -> int:
         help=f"补丁运行目录（默认：{DEFAULT_TARGET_DIR}）",
     )
     parser.add_argument("--pythonw", type=Path, help="手动指定 pythonw.exe 路径")
-    parser.add_argument("--lang", choices=["zh-CN", "en"], help="指定初始界面语言（默认 zh-CN）")
-    parser.add_argument("--no-task", action="store_true", help="不注册开机登录守护计划任务")
-    parser.add_argument("--no-watchdog", action="store_true", help="安装后不立即拉起后台守护进程（供离线打包或 CI 沙箱测试使用）")
+    parser.add_argument("--lang", choices=["zh-CN", "en"], help="设置补丁语言偏好，客户端原生语言设置优先")
+    parser.add_argument("--no-task", action="store_true", help="跳过本次登录任务注册，保留已有任务")
+    parser.add_argument("--no-watchdog", action="store_true", help="本次安装后不立即启动守护进程")
     parser.add_argument("--reset-fonts", action="store_true", help="重置 ui-fonts.json 为默认字体配置")
-    parser.add_argument("--reset-preferences", action="store_true", help="重置 preferences.json 为默认最高档配置")
-    parser.add_argument("--purge", action="store_true", help="卸载验证成功后清理补丁文件、偏好和备份，保留其他文件")
+    parser.add_argument("--reset-preferences", action="store_true", help="用默认模板重写 preferences.json，保留客户端存储的偏好")
+    parser.add_argument("--purge", action="store_true", help="与 --uninstall 合用，验证后清理已识别的补丁文件、备份和客户端中的补丁偏好项")
 
     args = parser.parse_args()
     if args.check or args.status or (not args.install and not args.uninstall):
@@ -640,7 +645,7 @@ def main() -> int:
         return do_install(args)
     if args.uninstall:
         if args.purge and not args.yes:
-            print("完全卸载将移除补丁、后台守护、补丁设置和备份。不会删除聊天记录或其他文件。")
+            print("完全卸载将移除加载入口、后台守护和登录任务，清理已识别的补丁文件、备份和客户端中的补丁偏好项。保留聊天记录和无关文件。")
             print("补丁目录", args.target_dir.expanduser().absolute())
             if not sys.stdin.isatty() or input("确认完全卸载？[y/N] ").strip().lower() != "y":
                 print("已取消，未进行任何更改。")

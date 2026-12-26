@@ -19,10 +19,11 @@
   "keywords": [
     "antigravity",
     "google-antigravity",
-    "i18n",
-    "zh-CN",
-    "localization",
     "context-window",
+    "custom-fonts",
+    "gemini",
+    "claude",
+    "zh-cn",
     "electron"
   ]
 }

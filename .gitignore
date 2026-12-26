@@ -11,6 +11,9 @@ backups/
 __pycache__/
 *.pyc
 
+# Local build and preview workspace
+.codex-work/
+
 # Packaging artifacts
 dist/
 *.zip

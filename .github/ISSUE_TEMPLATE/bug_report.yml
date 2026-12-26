@@ -1,0 +1,58 @@
+name: "故障反馈 · Bug report"
+description: "报告安装、更新、上下文、字体或翻译问题 · Report a reproducible problem"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先看 [安装与排错](https://github.com/540-540-540/agy-enhance/blob/main/docs/setup.md)，只贴与问题直接相关的脱敏内容。
+        See the [setup guide](https://github.com/540-540-540/agy-enhance/blob/main/docs/setup.en.md). Omit account details, keys, local paths, session IDs and conversations. Do not attach full logs, profiles, databases or client binaries.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "问题位置 · Area"
+      options:
+        - "安装或升级 · Install or upgrade"
+        - "上下文档位与记忆 · Context limits and saved preferences"
+        - "语言或 Windows 菜单 · Language or Windows menus"
+        - "字体和显示 · Fonts and rendering"
+        - "登录任务或更新恢复 · Logon task or watchdog"
+        - "停用或卸载 · Disable or uninstall"
+        - "其他 · Other"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: "软件版本 · Versions"
+      description: "填写能确认的版本，不确定的项目可留空。Include the versions you can confirm."
+      placeholder: "Antigravity Desktop … / agy-enhance … / Windows … / Python …"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "如何复现 · Steps to reproduce"
+      description: "从打开应用或运行安装器开始。Start with launching the app or running the installer."
+      placeholder: |
+        1.
+        2.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "预期与实际结果 · Expected and actual behavior"
+      description: "上下文问题请附模型、档位和回报值。翻译问题请附所在页面和界面原文。For context issues, include model, preset and reported limit. For translation issues, give the screen and original label."
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "诊断摘要（可选） · Redacted diagnostics (optional)"
+      description: "只复制下列相关字段。Include only relevant fields from the installer output."
+      placeholder: |
+        asarState
+        asar.hooked
+        enhancementVersion
+        runtimeHealth.state
+      render: text

@@ -1,6 +1,6 @@
 'use strict';
 /*
- * persistent-10.1.0 跨环境零依赖回归验证套件。
+ * agy-enhance 跨环境零依赖回归验证套件。
  * 同时支持在“源码仓库态（未安装）”与“已部署运行态（~/.antigravity/user-enhancements）”下直接执行：
  *   node tests/verify.cjs
  */
@@ -20,6 +20,8 @@ const config = readJSON(firstExisting(['config.json', 'config.example.json']));
 const fonts = readJSON(firstExisting(['ui-fonts.json', 'ui-fonts.default.json']));
 const preferences = readJSON(firstExisting(['preferences.json', 'preferences.default.json']));
 const enhancementSource = fs.readFileSync(path.join(root, 'enhancements.js'), 'utf8');
+const rendererVersion = enhancementSource.match(/version:\s*['"]persistent-(\d+\.\d+\.\d+)['"]/)?.[1];
+assert.ok(rendererVersion, '找不到补丁运行版本');
 const bootstrapPath = path.join(root, 'bootstrap.cjs');
 const bootstrapSource = fs.readFileSync(bootstrapPath, 'utf8');
 
@@ -224,7 +226,7 @@ async function verifyLocalization() {
   const {globals, mutate} = domFixture(view);
   await runInNewContext(rendererSource, globals, {filename: 'enhancements.dom-fixture.js'});
   const live = globals.__antigravityEnhancements;
-  assert.equal(live.version, 'persistent-10.1.0');
+  assert.equal(live.version, 'persistent-' + rendererVersion);
   try {
     assert.equal(indicator.getAttribute('aria-label'), '上下文窗口已用 72%');
     assert.equal(used.textContent, '72% 已用');
@@ -279,6 +281,26 @@ async function verifyLocalization() {
 }
 
 async function verify() {
+  // The installer deploys this suite without the repository documentation.
+  if (fs.existsSync(path.join(root, 'package.json'))) {
+    assert.equal(readJSON(path.join(root, 'package.json')).version, rendererVersion);
+    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+    const latest = read('CHANGELOG.md').split(/^## /m)[1];
+    assert.ok(latest?.startsWith(rendererVersion + ' '), '更新记录首项和补丁版本不一致');
+    const app = latest.match(/Antigravity Desktop (\d+\.\d+\.\d+)/)?.[1];
+    assert.ok(app, '更新记录缺少客户端验证版本');
+    for (const lang of ['zh', 'en']) {
+      const doc = read(lang === 'zh' ? 'README.md' : 'README.en.md');
+      for (const label of ['agy-enhance ' + rendererVersion, 'agy--enhance-' + rendererVersion + '-',
+                           'Antigravity Desktop ' + app, 'Antigravity_Desktop-' + app + '-']) {
+        assert.ok(doc.includes(label), lang + ' 首页版本不匹配 ' + label);
+      }
+      for (const src of doc.matchAll(/(?:src|srcset)="(\.\/assets\/[^"]+)"|\]\((\.\/assets\/[^)]+)\)/g)) {
+        assert.ok(fs.existsSync(path.join(root, src[1] ?? src[2])), '首页资源缺失 ' + (src[1] ?? src[2]));
+      }
+    }
+    ok('补丁版本、更新记录、双语首页版本徽章与本地预览资源');
+  }
   const rendererModule = {exports: {}};
   new Function('module', rendererSource)(rendererModule);
   const enhancement = rendererModule.exports;
@@ -445,7 +467,7 @@ async function verify() {
   hub = 'http://127.0.0.1:43211';
   assert.equal(origin(page(oldHub)),undefined);
   assert.equal(origin(page(hub)),hub);
-  ok('2.40 仅接受当前 Hub，隔离其他端口与访客页面，兼容旧版 HTTPS');
+  ok('2.40 模拟兼容性测试：仅接受当前 Hub，隔离其他端口与访客页面，兼容旧版 HTTPS');
 
   let onLoad, injected;
   const contents=page(hub+'/#t=fixture',{on(name,cb){if(name==='did-finish-load')onLoad=cb;},
@@ -461,7 +483,7 @@ async function verify() {
   assert.ok(enhancement.isCatalogOrigin('https://[::1]:5678'));
   for(const url of ['http://localhost:1234','http://127.0.0.1:0','http://127.0.0.1:65536','http://example.org:43211'])
     assert.equal(enhancement.isCatalogOrigin(url),false);
-  ok('加载器绑定来源并排除地址片段，模型上限查询支持 2.40');
+  ok('加载器绑定当前来源并排除地址片段，模型目录查询校验本机来源');
 
   for (const label of caseLabels) {
     assert.equal(bootstrap.translateLabel(label), enhancement.translateText(label), '双进程归一化结果不一致：' + label);
@@ -551,9 +573,9 @@ async function verify() {
 
   const python = [process.env.AG_PYTHON, 'python', 'python3', 'py']
     .filter(Boolean)
-    .find(candidate => spawnSync(candidate, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3,9) else 1)'],
+    .find(candidate => spawnSync(candidate, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'],
       {encoding: 'utf8', timeout: 10000}).status === 0);
-  assert.ok(python, '未找到可用的 Python 3.9+ 解释器');
+  assert.ok(python, '未找到可用的 Python 3.10+ 解释器');
 
   const backupsDir = path.join(root, 'backups');
   const realBackups = fs.existsSync(backupsDir)
@@ -591,6 +613,7 @@ if backup_path and backup_path.is_file():
     data = backup_path.read_bytes()
     mode = 'real-backup'
 else:
+    # A historical compatibility fixture, independent of the installed app version.
     pkg = json.dumps({'name': 'antigravity', 'version': '2.40.0', 'main': 'dist/main.js'}).encode('utf-8')
     main_js = b'"use strict";\\nconst { app } = require("electron");\\n'
     preload_js = b'const { contextBridge } = require("electron"); globalThis.nativeStorage = {}; globalThis.electronNative = {};'
@@ -624,7 +647,7 @@ print(json.dumps({'ok': True, 'mode': mode, 'version': version}))
   assert.equal(result.ok, true);
   ok('后台恢复仅匹配最近一次 Hub 启动的 HTTP 端口');
   ok(`maintain.build_archive 无损打包与幂等校验（${result.mode} · v${result.version}）`);
-  console.log(`OK persistent-10.1.0 verify: ${passed} groups passed`);
+  console.log(`OK persistent-${rendererVersion} verify: ${passed} groups passed`);
 }
 
 verify().catch(error => {

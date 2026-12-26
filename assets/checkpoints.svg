@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="230" viewBox="0 0 920 230" role="img" aria-labelledby="title desc">
+  <title id="title">Antigravity Desktop 2.43.1 · Default → Auto max</title>
+  <desc id="desc">Checkpoint limits in tokens. Gemini Neon Low: 512,000 to 786,432. Claude Sonnet 5.5 Low: 840,000 to 872,000. Both bars start at zero and use the same scale.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 19px; font-weight: 600; fill: #172541 }
+    .paper { fill: #f5f8fd }
+    .rail { fill: #e6edf9 }
+    .baseline { fill: #9eafcd }
+    .gain { fill: #2456d6 }
+    .amount { fill: #384c70; font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 500 }
+    .axis { fill: #526483; font-size: 14px; font-weight: 400 }
+    .tick { stroke: #f5f8fd; stroke-width: 1.5 }
+    @media (prefers-color-scheme: dark) {
+      .paper { fill: #101a2c }
+      .rail { fill: #1f304c }
+      .baseline { fill: #596f94 }
+      .gain { fill: #8dbaff }
+      .amount { fill: #ccdbf1 }
+      .axis { fill: #a5b7d4 }
+      .tick { stroke: #101a2c }
+      text { fill: #f1f6ff }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#395cf7"/><stop offset="1" stop-color="#14b8ed"/>
+    </linearGradient>
+    <clipPath id="neon"><rect x="0" y="0" width="671.613" height="18" rx="5"/></clipPath>
+    <clipPath id="sonnet"><rect x="0" y="0" width="744.688" height="18" rx="5"/></clipPath>
+  </defs>
+  <rect class="paper" width="920" height="230" rx="16"/>
+  <!-- 854 pixels per million tokens, rounded to 0.001 px -->
+  <g transform="translate(33,41)">
+    <text>Gemini Neon · Low</text>
+    <text class="amount" x="744" text-anchor="end">512,000 → 786,432</text>
+    <text class="gain" x="854" text-anchor="end">+53.6%</text>
+    <g transform="translate(0,15)">
+      <rect class="rail" width="854" height="18" rx="5"/>
+      <g clip-path="url(#neon)">
+        <rect class="baseline" width="437.248" height="18"/>
+        <rect x="437.248" width="234.365" height="18" fill="url(#sky)"/>
+        <path class="tick" d="M437.248 0v18"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(33,126)">
+    <text>Claude Sonnet 5.5 · Low</text>
+    <text class="amount" x="744" text-anchor="end">840,000 → 872,000</text>
+    <text class="gain" x="854" text-anchor="end">+3.8%</text>
+    <g transform="translate(0,15)">
+      <rect class="rail" width="854" height="18" rx="5"/>
+      <g clip-path="url(#sonnet)">
+        <rect class="baseline" width="717.36" height="18"/>
+        <rect x="717.36" width="27.328" height="18" fill="url(#sky)"/>
+        <path class="tick" d="M717.36 0v18"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(33,196)">
+    <path d="M0 -20v-6 M213.5 -20v-6 M427 -20v-6 M640.5 -20v-6 M854 -20v-6" stroke="#8b9bb3" stroke-width="1"/>
+    <text class="axis">0</text>
+    <text class="axis" x="213.5" text-anchor="middle">250,000</text>
+    <text class="axis" x="427" text-anchor="middle">500,000</text>
+    <text class="axis" x="640.5" text-anchor="middle">750,000</text>
+    <text class="axis" x="854" text-anchor="end">1,000,000 tokens</text>
+  </g>
+</svg>
