@@ -2,10 +2,10 @@
 
 # agy-enhance
 
-**Google Antigravity Desktop · Windows**
+**Third-party patch for Google Antigravity Desktop · Windows**
 
-[![agy-enhance 10.0.1](https://img.shields.io/badge/agy--enhance-10.0.1-2563eb)](https://github.com/540-540-540/agy-enhance/archive/refs/heads/main.zip)
-![Antigravity 2.40.0](https://img.shields.io/badge/Antigravity-2.40.0-374151)
+[![agy-enhance 10.1.0](https://img.shields.io/badge/agy--enhance-10.1.0-2563eb)](https://github.com/540-540-540/agy-enhance/archive/refs/heads/main.zip)
+![Antigravity 2.43.1](https://img.shields.io/badge/Antigravity-2.43.1-374151)
 [![Windows CI](https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](./LICENSE)
 
@@ -13,9 +13,7 @@
 
 </div>
 
-Read menus, permission prompts and quota information in Simplified Chinese. Choose a context window right beside the model picker. **agy-enhance 10.0.1** has been verified on **Antigravity Desktop 2.40.0** for Windows.
-
-![Simplified Chinese interface preview with the language selector under Appearance](./assets/preview-settings-zh.png)
+Choose a context limit beside the model picker and keep a separate preference for each model. **agy-enhance 10.1.0** works with **Antigravity Desktop 2.43.1** on Windows. It uses the app’s built-in Chinese interface, translates Windows menus and lets you set separate fonts for the interface, code and terminal.
 
 ## Install or upgrade
 
@@ -25,7 +23,7 @@ You need **Windows 10 or 11 x64**, the standalone **Antigravity Desktop** app an
 2. Double-click **`install.bat`**. Use the same script to upgrade without uninstalling. If you customized `config.json`, save your rules first. The installer regenerates this file.
 3. Launch Antigravity. If it was open, save your work, quit fully, wait a few seconds and reopen it. Reloading the window leaves the main process running.
 
-Open **设置 → 外观 → 界面语言** (Settings → Appearance → Interface language) and choose **English** or **简体中文**. Language changes take effect immediately.
+Open a chat and look for the length button beside the model name below the composer. To change the display language, press `Ctrl + ,` and open **Preferences → Appearance → Language** (偏好设置 → 外观 → 语言).
 
 <details>
 <summary><strong>Install with a local coding assistant</strong></summary>
@@ -47,21 +45,50 @@ In the extracted directory, run `python install.py --check`. If `ok` is `true`, 
 python install.py --install --yes
 ```
 
-Add `--lang en` to start in English. After launching the app, run `python install.py --status`. Look for version `persistent-10.0.1` and health state `healthy`. If the version appears stale, check the timestamp, PID and warnings in `status.json` against the current session.
+After launching the app, run `python install.py --status`. Look for version `persistent-10.1.0` and health state `healthy`. If the version appears stale, check the timestamp, PID and warnings in `status.json` against the current session.
 
 </details>
 
-## Choose a context window
+## Choose a context limit
 
-Click the length button next to the model name below the composer. The available choices depend on the model. For example, you might see **Default · 256K · 512K · 768K**.
+The length button controls the checkpoint limit Antigravity uses to manage conversation context.
 
-Choose **Default** to let the client decide. The picker uses native options when available, then model capabilities and local configuration. It remembers your choice per model family. **The service determines the effective limit.**
+| Option | What it does |
+| --- | --- |
+| Auto max `max` | Requests the highest known limit, skipping native presets marked “Higher usage”. |
+| App default `default` | Lets Antigravity choose the limit. This also applies when no reliable limit is available. |
+| Fixed values | Offers 256K and 512K where available, plus 768K if the ceiling is higher. Native presets keep their original names. |
 
-A button reading `768K` shows the selected length. In the native usage panel, `72% used` refers to context consumed by this conversation. A quota reading such as `85% left` and the reset timer describe your remaining model allowance. The indicator can be absent in an empty chat.
+The picker remembers each `modelId` independently, including reasoning levels with distinct IDs. A saved value matching the current ceiling displays as Auto max. Lower presets remain selected if still available. Hover to see the target token count and the latest reported limit for this conversation, when available. Custom models are excluded.
+
+### Results on 2.43.1
+
+Across 15 independent short requests, Gemini 4 Neon Low reported a default of 512,000 tokens and accepted 786,432. Claude Sonnet 5.5 Low reported a default of 840,000 and accepted 872,000. Asking for more left both reported limits unchanged.
+
+<details>
+<summary><strong>View the checkpoint limits for all 15 requests (tokens)</strong></summary>
+
+| Model or configuration | Reported default | Requested → reported |
+| --- | ---: | --- |
+| Gemini 4 Neon Low | 512,000 | 256,000 → 256,000 · 786,432 → 786,432 · 983,040 → 786,432 |
+| Gemini 4 Carbon Low | — | 786,432 → 786,432 |
+| Gemini 4 Hydrogen Low | — | 786,432 → 786,432 |
+| Gemini Helium Low | — | 786,432 → 786,432 |
+| Orchestrator (Neon) | 512,000 | 786,432 → 786,432 |
+| Orchestrator (Carbon) | — | 786,432 → 786,432 |
+| Orchestrator (Neon) with Neon XHigh planner and Helium Low executor | — | 786,432 → 786,432 |
+| Claude Sonnet 5.5 Low | 840,000 | 872,000 → 872,000 · 934,464 → 872,000 |
+| Claude Opus 5.5 Low | — | 872,000 → 872,000 |
+
+A dash means the default was untested. The Neon XHigh and Helium Low pairing covered only the first planning turn. No execution tools ran.
+
+</details>
+
+A separate offline check covered picker options for all 23 entries in the local model menu. The short requests measured client checkpoint limits without filling each context window. **The patch cannot increase the model’s server-side context capacity.**
 
 ## Language and fonts
 
-- The translation covers menus, settings, permission prompts, compaction notices and the native context and quota panel. Translation rules skip chat text, code blocks, file paths and terminal output.
+- When native Chinese is active, the patch leaves the main interface and its language selector to Antigravity. It still translates Windows application menus.
 - Set interface, code and terminal fonts separately in `%USERPROFILE%\.antigravity\user-enhancements\ui-fonts.json`. Fully restart the app after editing the file.
 
 ## Updates and removal

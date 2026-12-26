@@ -2,10 +2,10 @@
 
 # agy-enhance
 
-**Google Antigravity Desktop · Windows**
+**Google Antigravity Desktop · Windows 第三方增强补丁**
 
-[![agy-enhance 10.0.1](https://img.shields.io/badge/agy--enhance-10.0.1-2563eb)](https://github.com/540-540-540/agy-enhance/archive/refs/heads/main.zip)
-![Antigravity 2.40.0](https://img.shields.io/badge/Antigravity-2.40.0-374151)
+[![agy-enhance 10.1.0](https://img.shields.io/badge/agy--enhance-10.1.0-2563eb)](https://github.com/540-540-540/agy-enhance/archive/refs/heads/main.zip)
+![Antigravity 2.43.1](https://img.shields.io/badge/Antigravity-2.43.1-374151)
 [![Windows CI](https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/540-540-540/agy-enhance/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](./LICENSE)
 
@@ -13,9 +13,7 @@
 
 </div>
 
-在 Antigravity 里用中文查看菜单、权限提示和模型额度，直接在输入框旁选择上下文长度。**agy-enhance 10.0.1** 已在 Windows 版 **Antigravity Desktop 2.40.0** 上验证。
-
-![简体中文界面示意图，展示窗口菜单和外观设置中的语言选择器](./assets/preview-settings-zh.png)
+在模型名称旁选择上下文长度，切换模型时自动恢复上次选择。**agy-enhance 10.1.0** 适配 Windows 版 **Antigravity Desktop 2.43.1**，沿用客户端的原生中文，补充 Windows 菜单翻译，并支持分别设置界面、代码和终端字体。
 
 ## 安装与升级
 
@@ -25,7 +23,7 @@
 2. **双击安装**　运行 `install.bat`。升级也用这个脚本，无需先卸载。若手动修改过 `config.json`，请先阅读[自定义配置说明](./docs/setup.md)。
 3. **启动客户端**　如果安装时 Antigravity 已打开，先保存工作，完全退出，等几秒再重开。只刷新窗口不会重新加载主进程。
 
-打开 **设置 → 外观**，看到「界面语言」即可切换简体中文和 English。切换语言即时生效。
+打开对话，查看输入框下方模型名称旁的长度按钮。要切换界面语言，按 `Ctrl + ,`，打开 **偏好设置 → 外观 → 语言**。
 
 <details>
 <summary><strong>交给本机 AI 编程助手安装</strong></summary>
@@ -47,21 +45,50 @@
 python install.py --install --yes
 ```
 
-启动客户端后运行 `python install.py --status`。当前补丁版本应为 `persistent-10.0.1`，运行状态应为 `healthy`。若版本或状态不符，参阅[排错指南](./docs/setup.md)。
+启动客户端后运行 `python install.py --status`。当前补丁版本应为 `persistent-10.1.0`，运行状态应为 `healthy`。若版本或状态不符，参阅[排错指南](./docs/setup.md)。
 
 </details>
 
 ## 选择上下文长度
 
-点击输入框下方、模型名称旁的长度按钮。以提供 **默认 · 256K · 512K · 768K** 四档的模型为例，选择「默认」会交给客户端决定，选择「768K」则会请求该长度的上下文窗口。
+点击模型名称旁的长度按钮，选择当前模型的上下文检查点上限。客户端按这个值管理对话上下文。
 
-补丁优先使用模型提供的档位。没有现成选项时，根据模型能力和本地配置生成选项。切换模型后，补丁会按模型家族记住你的选择。**最终生效的长度由服务端决定。**
+| 选项 | 对当前模型的影响 |
+| --- | --- |
+| 自动最大 `max` | 请求当前模型已知的最高可用值。标为「高消耗」的原生档位不会自动选中。 |
+| 跟随官方默认 `default` | 由 Antigravity 决定上限。缺少可靠上限时也沿用官方默认值。 |
+| 固定档位 | 按模型提供 256K、512K 等选项。上限高于 768K 时也可单选 768K。有原生档位时保留原名。 |
 
-**长度和用量怎么看？** 按钮上的 `768K` 是所选长度。打开输入框旁的原生用量面板，`72% 已用` 表示当前对话的上下文占用比例。模型额度区的 `85% 剩余` 和重置倒计时则表示还可使用多少额度。新对话尚无用量数据时，指示器可能暂时不显示。
+补丁按 `modelId` 记忆选择。同一模型的不同思考档只要 ID 不同，就能分别保存。旧值与当前最高档相同时显示「自动最大」，仍可用的较小档位保持原值。鼠标悬停可查看目标 token 数及本对话最近一次可读的回报。自定义模型不参与改写。
+
+### 2.43.1 实测结果
+
+15 次独立短请求中，Gemini 4 Neon Low 的默认上限为 512,000，指定 786,432 后回报值与请求一致。Claude Sonnet 5.5 Low 对应为 840,000 和 872,000。两者请求更高数值时，回报值都没有继续增加。
+
+<details>
+<summary><strong>查看 15 次请求的检查点上限（tokens）</strong></summary>
+
+| 模型或编排组合 | 默认回报 | 指定值 → 回报值 |
+| --- | ---: | --- |
+| Gemini 4 Neon Low | 512,000 | 256,000 → 256,000 · 786,432 → 786,432 · 983,040 → 786,432 |
+| Gemini 4 Carbon Low | — | 786,432 → 786,432 |
+| Gemini 4 Hydrogen Low | — | 786,432 → 786,432 |
+| Gemini Helium Low | — | 786,432 → 786,432 |
+| Orchestrator (Neon) | 512,000 | 786,432 → 786,432 |
+| Orchestrator (Carbon) | — | 786,432 → 786,432 |
+| Orchestrator (Neon)，Neon XHigh 规划、Helium Low 执行 | — | 786,432 → 786,432 |
+| Claude Sonnet 5.5 Low | 840,000 | 872,000 → 872,000 · 934,464 → 872,000 |
+| Claude Opus 5.5 Low | — | 872,000 → 872,000 |
+
+「—」表示未测默认值。指定 Neon XHigh 和 Helium Low 的组合只验证了首轮规划，未调用执行工具。
+
+</details>
+
+另用本机模型菜单的 23 个条目离线检查了选项生成。上表只记录短请求回报的客户端检查点上限，未逐档填满上下文。**补丁不会扩大模型在服务端的实际上下文窗口。**
 
 ## 中文界面与字体
 
-- **界面翻译**覆盖窗口菜单、设置、权限确认、压缩提示、上下文和额度面板。聊天正文、代码块、文件路径和终端内容会跳过翻译。
+- **界面语言**　原生中文生效时，补丁不再翻译主界面或添加第二个语言下拉框，仍补充 Windows 窗口菜单翻译。
 - **字体设置**支持分别指定界面、代码和终端字体。打开 `%USERPROFILE%\.antigravity\user-enhancements\ui-fonts.json`，修改后完全退出并重开客户端。
 
 ## 更新与卸载

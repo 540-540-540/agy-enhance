@@ -6,7 +6,7 @@
   const externalPreferences = /*__AG_USER_PREFERENCES__*/ {};
   const contextDefaults = /*__AG_CONTEXT_DEFAULTS__*/ {};
 
-  function contextStats(slice) {
+  function contextStats(slice,usageSummary) {
     const generators = slice?.generatorMetadatasInSlice ?? [];
     for (let i = generators.length - 1; i >= 0; i--) {
       const metadata = generators[i].metadata;
@@ -28,6 +28,9 @@
       return {used, limit, input, cached, output, percent:used / limit * 100,
         step:generators[i].stepIndices?.at(-1) ?? null};
     }
+    const used=Number(usageSummary?.estimatedTokensUsed),limit=Number(usageSummary?.maxContextTokens);
+    if(validTokens(used) && validTokens(limit) && Number.isInteger(usageSummary?.lastStepIndex))
+      return {used,limit,percent:used/limit*100,step:usageSummary.lastStepIndex};
     return null;
   }
 
@@ -184,7 +187,8 @@
   const windowLabelPattern = /^\d+(?:\.\d+)?[KM]$/i;
   const reservedModelKeys = new Set(['__proto__','constructor','prototype']);
   const validModelKey = key => modelKeyPattern.test(key) && !conversationKeyPattern.test(key) && !reservedModelKeys.has(key.toLowerCase());
-  const validWindowLabel = label => typeof label === 'string' && (label === 'default' || windowLabelPattern.test(label));
+  const validWindowLabel = label => typeof label === 'string' &&
+    (label === 'default' || label === 'max' || windowLabelPattern.test(label) || /^native:[^\x00-\x1f]{1,96}$/.test(label));
   const validTokens = n => Number.isSafeInteger(n) && n > 0 && n <= 0xffffffff;
 
   function migrateContextPreferences(sources, defaults = contextDefaults) {
@@ -219,19 +223,20 @@
     return typeof value === 'string' ? value.trim().toLowerCase().replace(/[^a-z0-9.]+/g,'-').replace(/^-|-$/g,'') : '';
   }
   function familyIdentity(model, defaults) {
-    if (!model || model.isCustom) return null;
+    if (!model || model.isCustom || model.disabled || model.customModelUrl || model.customModelInfoOverride) return null;
     const labelKey=modelSlug(model.label);
-    const productKey = [modelSlug(model.modelId),labelKey].find(key=>/^(?:gemini|orchestrator)(?:-|$)/.test(key));
-    if (!productKey) return null;
-    const name = productKey.replace(/^gemini-(?:[a-z0-9.]+-)*orchestrator(?=-|$)/,'orchestrator');
-    const effortSuffix=/(?:-(?:minimal|extra-low|low|medium|high|extra-high|extra|xhigh|max|preview))+$/;
+    const productKey = modelSlug(model.modelId) || labelKey;
+    if (!validModelKey(productKey)) return null;
+    const name = productKey.replace(/^gemini-pro-coordinator$/,'orchestrator')
+      .replace(/^gemini-(?:[a-z0-9.]+-)*orchestrator(?=-|$)/,'orchestrator');
+    const effortSuffix=/(?:-(?:minimal|extra-low|low|medium|high|extra-high|extra|xhigh|max|preview|none|effort))+$/;
     const key = name.replace(effortSuffix,'');
     const rule = (defaults.rules ?? []).find(({prefix,exact,word,contains})=>
       prefix ? key === prefix || key.startsWith(prefix+'-') : exact ? key === exact :
         word ? key.split('-').includes(word) : contains ? key.includes(contains) : false);
     const product=labelKey.replace(effortSuffix,'');
     const stableKey=product && key.startsWith(product+'-') ? product : key;
-    return {key, family:(rule?.family ?? stableKey).slice(0,80), fallback:rule ?? defaults.fallback};
+    return {key, family:(rule?.family ?? stableKey).slice(0,80), preferenceKey:productKey, fallback:rule};
   }
   function contextFamily(model, defaults = contextDefaults) {
     return familyIdentity(model, defaults)?.family;
@@ -264,41 +269,51 @@
   function contextChoices(model, info, observedMax, defaults = contextDefaults) {
     const identity = familyIdentity(model, defaults);
     if (!identity) return null;
-    const {family,fallback}=identity;
-    const native = new Map();
+    const {family,preferenceKey,fallback}=identity;
+    const named = new Map();
+    const standard={value:'default',label:'Default'};
     for (const raw of model.contextWindowOptions ?? []) {
       const name = typeof raw === 'string' ? raw : raw?.name ?? raw?.label;
-      if (typeof name !== 'string' || !name.trim()) continue;
+      if (typeof name !== 'string' || !name.trim() || !validWindowLabel('native:'+name)) continue;
       if (/^default$/i.test(name.trim())) {
-        native.set('default',{value:'default',label:name,nativeValue:name});
+        standard.nativeValue=name;
         continue;
       }
       const tokens = Number(raw?.tokens ?? raw?.maxTokenLimit ?? raw?.maxTokens ?? raw?.tokenLimit ??
-        (name.toUpperCase()===fallback?.label ? fallback.tokens : labelTokens(name)));
-      if (!validTokens(tokens) || (validTokens(observedMax) && tokens > observedMax)) continue;
-      const value = windowLabelPattern.test(name) ? name.toUpperCase() : tokenLabel(tokens, fallback, defaults);
-      native.set(value,{value,label:name,tokens,nativeValue:name});
+        labelTokens(name));
+      named.set(name,{value:'native:'+name,label:name,nativeValue:name,expensive:!!raw?.expensive,
+        tokens:validTokens(tokens)?tokens:undefined});
     }
-    if ([...native.values()].some(option=>option.tokens)) {
-      const options = [...native.values()].sort((a,b)=>(a.tokens??0)-(b.tokens??0));
-      return {family,source:'native',options};
+    if (named.size || standard.nativeValue) {
+      // Preserve server names and pricing. Never auto-pick an option marked expensive.
+      const options=[standard,...named.values()];
+      const largest=options.filter(o=>!o.expensive && validTokens(o.tokens)).sort((a,b)=>b.tokens-a.tokens)[0];
+      if (largest) options.push({...largest,value:'max'});
+      return {family,preferenceKey,source:'native',options};
     }
     const computed=theoreticalContextMax(info);
-    let max = computed ?? fallback?.tokens;
-    if (validTokens(observedMax)) max=validTokens(max) ? Math.min(max, observedMax) : observedMax;
-    const options=[{value:'default',label:'Default',nativeValue:native.get('default')?.nativeValue}];
-    if (validTokens(max)) {
-      const label=tokenLabel(max, fallback, defaults);
-      for (const preset of defaults.presets ?? []) if (preset.tokens < max && preset.label!==label) {
+    // Catalog includes image, tab completion and worker models not offered in chat.
+    if (!computed && !validTokens(observedMax)) return {family,preferenceKey,source:'unknown',options:[standard]};
+    const max=validTokens(observedMax)?Math.min(computed??observedMax,observedMax):computed;
+    const options=[standard];
+    const presets=[...(defaults.presets??[]),{label:'768K',tokens:786432}];
+    for (const preset of presets.sort((a,b)=>a.tokens-b.tokens)) {
+      if (validTokens(preset.tokens) && preset.tokens<max && windowLabelPattern.test(preset.label) &&
+          !options.some(o=>o.tokens===preset.tokens || o.value===preset.label)) {
         options.push({value:preset.label,label:preset.label,tokens:preset.tokens});
       }
-      options.push({value:label,label,tokens:max});
     }
-    return {family,source:computed!==undefined?'capability':'fallback',options};
+    options.push({value:'max',label:tokenLabel(max,fallback,defaults),tokens:max});
+    return {family,preferenceKey,source:validTokens(observedMax)?'backend':'capability',options};
   }
   function selectedOption(choices, saved, rejected = false) {
-    return choices?.options.find(option=>option.value.toUpperCase()===saved?.toUpperCase()) ??
-      (rejected ? choices?.options.find(option=>option.value==='default') : choices?.options.at(-1));
+    if (!choices) return;
+    const options=choices.options;
+    const standard=options.find(o=>o.value==='default');
+    if (rejected) return standard;
+    return options.find(o=>o.value===saved) ??
+      options.find(o=>!o.expensive && windowLabelPattern.test(saved) && o.label.toUpperCase()===saved.toUpperCase()) ??
+      options.find(o=>o.value==='max') ?? standard;
   }
   function createMenuSelect(doc,options,onSelect) {
     const view=doc.defaultView,trigger=doc.createElement('button'),caption=doc.createElement('span');
@@ -320,7 +335,8 @@
     doc.body.append(panel);
     trigger.setValue=value=>{
       trigger.value=options.some(o=>o.value===value)?value:'';
-      const text=options.find(o=>o.value===trigger.value)?.label??'…';if(caption.textContent!==text)caption.textContent=text;
+      const current=options.find(o=>o.value===trigger.value);
+      const text=current?.caption??current?.label??'…';if(caption.textContent!==text)caption.textContent=text;
       items.forEach(item=>{const checked=String(item.dataset.value===trigger.value);if(item.getAttribute('aria-checked')!==checked)item.setAttribute('aria-checked',checked);});
     };
     trigger.setLabel=label=>{if(heading.textContent!==label)heading.textContent=label;trigger.setAttribute('aria-label',label);};
@@ -363,7 +379,14 @@
     trigger.setValue('');return trigger;
   }
   function createContextSelector(doc,onSelect,options,defaultLabel) {
-    const menuOptions=options.map(option=>option.value==='default'?{...option,label:defaultLabel}:option);
+    const zh=defaultLabel==='默认';
+    const menuOptions=options.map(option=>{
+      if(option.value==='default')return {...option,label:zh?'跟随官方默认':'App default',caption:defaultLabel};
+      if(option.value==='max')return {...option,label:(zh?'自动最大 · ':'Auto max · ')+option.label,
+        caption:(zh?'最大 ':'Max ')+option.label};
+      if(option.expensive)return {...option,label:option.label+(zh?' · 高消耗':' · Higher usage')};
+      return option;
+    });
     const select=createMenuSelect(doc,menuOptions,onSelect);
     select.classList.add('ag-context-selector');select.dataset.testid='codex-context-window-selector';return select;
   }
@@ -382,7 +405,8 @@
     if (!planner || planner.customModelInfoOverride || planner.custom_model_info_override) return null;
     const requested=planner.requestedModel ?? planner.requested_model;
     const alias=requested?.choice?.case==='alias' ? requested.choice.value : requested?.alias;
-    return {planModel:planner.planModel ?? planner.plan_model,alias,
+    return {planModel:planner.planModel ?? planner.plan_model ??
+        (requested?.choice?.case==='model'?requested.choice.value:requested?.model),alias,
       orchestration:!!(planner.planExecuteConfig ?? planner.plan_execute_config)};
   }
   function contextPolicy(config, option) {
@@ -390,12 +414,18 @@
     const field=Object.hasOwn(config,'checkpoint_config')?'checkpoint_config':'checkpointConfig';
     const current=config[field] ?? {};
     const checkpoint={...current};
-    if (option.value==='default') {
-      if (!Object.hasOwn(current,'maxTokenLimit') && !Object.hasOwn(current,'max_token_limit')) return config;
-      delete checkpoint.maxTokenLimit;
-      delete checkpoint.max_token_limit;
+    if (option.nativeValue) {
+      const nativeKey=field==='checkpoint_config'?'context_window':'contextWindow';
+      if (current[nativeKey]===option.nativeValue && !current.maxTokenLimit && !current.max_token_limit) return config;
+      delete checkpoint.maxTokenLimit;delete checkpoint.max_token_limit;
+      delete checkpoint.useModelReportedTokenCount;delete checkpoint.use_model_reported_token_count;
+      delete checkpoint.contextWindow;delete checkpoint.context_window;
+      checkpoint[nativeKey]=option.nativeValue;
+    } else if (option.value==='default') {
+      return config;
     } else {
       if (!validTokens(option.tokens)) return config;
+      if (current.contextWindow || current.context_window) return config;
       const limit=Object.hasOwn(current,'max_token_limit')||field==='checkpoint_config'?'max_token_limit':'maxTokenLimit';
       const reported=Object.hasOwn(current,'use_model_reported_token_count')||field==='checkpoint_config'?'use_model_reported_token_count':'useModelReportedTokenCount';
       if (current[limit]===option.tokens && current[reported]===true) return config;
@@ -829,7 +859,8 @@
     const models = new Set(GEMINI_CLEANUP_MODELS);
     for (const [id, config] of modelConfigs) {
       if (!Number.isInteger(id)) continue;
-      if (contextFamily(config)) models.add(id);
+      // Context selection now supports Claude too. Response cleanup stays Gemini-only.
+      if (contextFamily(config) && /^(gemini|orchestrator)(-|$)/.test(modelSlug(config.modelId||config.label))) models.add(id);
       else models.delete(id);
     }
     return models;
@@ -1091,9 +1122,10 @@
     responseCleanupCore};
   if (typeof document === 'undefined') return;
   const nativePreferenceKey='codex.antigravity.enhancementPreferences';
-  let nativePreferences={},nativeRaw;
+  let nativePreferences={},nativeRaw,appLocale;
   try{
     const items=await global.nativeStorage?.getItems?.();
+    appLocale=items?.['agy.locale'];
     nativeRaw=items?.[nativePreferenceKey];
     nativePreferences=JSON.parse(nativeRaw??'{}')??{};
   }catch{}
@@ -1108,7 +1140,7 @@
   const originalAttributes = new WeakMap();
   const controllers = new Map();
   const requestPolicies = new Map(), modelConfigs = new Map(), presentationPolicies = new Map();
-  const modelAliases = new Map(), modelCapabilities = new Map(), stepCapabilities = new Map(), catalogModels = new Map();
+  const numericAliases = new Map(), modelAliases = new Map(), modelCapabilities = new Map(), stepCapabilities = new Map(), catalogModels = new Map();
   const recentRequests = new Map(), observedLimits = new Map();
   let catalogSignature,lastCatalogProbe=0;
   let presentationExpected=false,presentationError=null;
@@ -1134,6 +1166,21 @@
   let lastRequestPolicy=null,lastBackendPolicy=null;
   const languageKey = 'codex.antigravity.interfaceLanguage';
   let language = externalPreferences.language ?? nativePreferences.language ?? localStorage.getItem(languageKey) ?? 'zh-CN';
+  // The App can finish loading its own catalog after the document is ready.
+  let nativeLanguage=false;
+  function syncLanguage(){
+    const locale=global.chrome?.i18n?.getUILanguage?.() || appLocale;
+    if(!locale || (!nativeLanguage && !appLocale && /^en\b/i.test(locale) && !document.getElementById('appearance-language')))return;
+    const next=/^zh[-_](CN|Hans)\b/i.test(locale)?'zh-CN':'en';
+    if(nativeLanguage && language===next)return;
+    if(!nativeLanguage){
+      languageMenu?.disposeMenu();languageMenu=null;document.getElementById('ag-language-row')?.remove();
+      language='en';localizeTree(document.body);
+      nativeLanguage=true;
+    }
+    language=next;
+    void persistPreferences();
+  }
   const responseControls=responseCleanupCore.mountControls(document,()=>presentationPolicies.values(),()=>language==='zh-CN');
   let savedPreferences=JSON.stringify(externalPreferences.contextWindows)===JSON.stringify(contextWindows)?nativeRaw:null;
   async function persistPreferences(){
@@ -1269,6 +1316,7 @@
   }
 
   function localizeTree(root) {
+    if(nativeLanguage)return;
     if (root.nodeType === Node.TEXT_NODE) { localizeNode(root); return; }
     if (root.nodeType !== Node.ELEMENT_NODE || root.closest(excludedContent)) return;
     localizeAttributes(root, true);
@@ -1365,9 +1413,11 @@
     return modelSlug(model?.modelId??model?.label);
   }
   function lookupModel({planModel,alias}) {
-    const candidate=alias??planModel;
-    return modelConfigs.get(candidate) ?? modelAliases.get(candidate) ?? catalogModels.get(candidate) ??
-      catalogModels.get(modelSlug(candidate));
+    if(alias!=null)return typeof alias==='number'?numericAliases.get(alias):modelAliases.get(alias);
+    const listed=modelConfigs.get(planModel) ?? modelAliases.get(planModel);
+    if(listed)return listed;
+    const entry=catalogModels.get(planModel) ?? catalogModels.get(modelSlug(planModel));
+    return modelAliases.get(capabilityKey(entry));
   }
   function modelSelection(model) {
     const modelKey=capabilityKey(model);
@@ -1375,7 +1425,11 @@
     const calibration=observedLimits.get(modelKey);
     let choices=contextChoices(model,info,calibration?.limit);
     if (!choices) return {};
-    const saved=contextWindows[choices.family];
+    const exact=contextWindows[choices.preferenceKey];
+    const legacy=contextWindows[choices.family];
+    // Keep deliberately smaller family choices. Historical top choices follow new capacity.
+    const oldMax=choices.options.find(o=>o.value==='max')?.label;
+    const saved=exact ?? (legacy===oldMax?'max':legacy);
     const option=calibration?.rejected ? choices.options.find(option=>option.value==='default') ??
       {value:'default',label:'Default'} : selectedOption(choices,saved);
     if (calibration?.rejected) choices={...choices,options:[option]};
@@ -1389,9 +1443,11 @@
     }
     const planner=lookupModel(plan);
     // A customized Orchestrator sends its underlying planner enum on the wire.
-    const model=plan.orchestration && /^orchestrator\b/.test(controller?.contextFamily??'') ? controller.modelConfig : planner;
+    const isOrchestrator=/^orchestrator\b/.test(controller?.contextFamily??'');
+    const model=isOrchestrator && (plan.orchestration || (controller.id===id && planner && /^gemini-/.test(capabilityKey(planner)) && !/^orchestrator\b/.test(contextFamily(planner))))
+      ? controller.modelConfig : planner;
     const selection=modelSelection(model);
-    if (!selection.option) return;
+    if (!selection.option || selection.choices.source==='unknown') return;
     const slice=controller?.provider?.getState()?.trajectorySlice;
     return {model,...selection,plannerModelKey:capabilityKey(planner)||undefined,
       beforeExecutorCount:slice?.totalExecutorMetadataLength,beforeStep:controller?.stats?.step};
@@ -1421,7 +1477,8 @@
       headers:{'Content-Type':'application/json','Connect-Protocol-Version':'1','X-Codeium-Csrf-Token':csrf},
       body:JSON.stringify({forceRefresh:false}),signal:AbortSignal.timeout(8000)})
       .then(response=>response.ok?response.json():null).then(data=>{
-        if (!alive || !data || signature!==catalogSignature) return;
+        if (!alive || signature!==catalogSignature) return;
+        if (!data) {catalogSignature=undefined;return;}
         modelCapabilities.clear();catalogModels.clear();
         for (const [id,info] of readModelCapabilities(data)) {
           modelCapabilities.set(id,info);
@@ -1430,7 +1487,7 @@
           if (info.model!==undefined) catalogModels.set(info.model,model);
         }
         refreshContextSelectors();
-      }).catch(()=>{});
+      }).catch(()=>{if (catalogSignature===signature) catalogSignature=undefined;});
   }
   function rememberRequest(record) {
     lastRequestPolicy=record;
@@ -1488,12 +1545,13 @@
     for(const config of configs) {
       const choice=config?.modelOrAlias?.choice;
       const value=config?.value??(choice?.case==='model'?choice.value:undefined);
-      if (!config || typeof config.label!=='string') continue;
-      if (Number.isInteger(value) && value>0 && !config.isCustom) modelConfigs.set(value,config);
+      if (!config || typeof config.label!=='string' || !contextFamily(config)) continue;
+      if (Number.isInteger(value) && value>0) modelConfigs.set(value,config);
       const id=capabilityKey(config);
-      if (id && !config.isCustom) modelAliases.set(id,config);
+      if (id) modelAliases.set(id,config);
       const alias=config.modelAlias ?? (choice?.case==='alias'?choice.value:undefined);
       if (typeof alias==='string') modelAliases.set(alias,config);
+      else if (Number.isInteger(alias) && alias>0) numericAliases.set(alias,config);
     }
     if(!service)return;
     let policy=requestPolicies.get(service);
@@ -1526,14 +1584,14 @@
     parent.style.alignItems = 'center';
     const state = {model,selector:null,stats:null,id:null,service:null,provider:null,subscription:null};
     function selectWindow(window){
-      const family=state.contextFamily;
-      if (!family || !state.selector.options.some(option=>option.value===window)) return;
-      rememberWindow(family,window);
+      const key=state.preferenceKey;
+      if (!key || !state.selector.options.some(option=>option.value===window)) return;
+      rememberWindow(key,window);
       refreshContextSelectors();
     }
     let menuKey;
     state.setChoices=choices=>{
-      const key=JSON.stringify([language,choices?.options]);
+      const key=JSON.stringify([language,choices?.preferenceKey,choices?.options]);
       if(menuKey===key)return;
       menuKey=key;
       const zh=language==='zh-CN';
@@ -1558,6 +1616,7 @@
   }
 
   function refreshContextSelectors() {
+    syncLanguage();
     presentationExpected=false;
     if(!style.isConnected)document.head.appendChild(style);
     const models = Array.from(document.querySelectorAll('[data-testid="model-selector-trigger"], [aria-label^="Select model, current:"], [aria-label^="选择模型，当前："]'));
@@ -1598,11 +1657,20 @@
       const family=choices?.family;
       state.setChoices(choices);
       state.contextFamily=family;
-      if(id&&family)presentationExpected=true;
+      state.preferenceKey=choices?.preferenceKey;
+      state.targetTokens=option?.tokens??null;
+      const zh=language==='zh-CN';
+      const target=option?.tokens?.toLocaleString('en-US');
+      const title=choices?.source==='unknown' ? (zh?'没有可靠上限，跟随官方默认':'No known limit. Using app default') :
+        target ? (zh?'目标窗口约 ':'Target window ≈ ')+target+' tokens' : (zh?'跟随官方设置':'App setting');
+      const live=state.stats?.limit;
+      const tooltip=title+(live?'\n'+(zh?'本对话最近一次回报 ':'Last reported in chat: ')+live.toLocaleString('en-US')+' tokens':'');
+      if(state.selector.title!==tooltip)state.selector.title=tooltip;
+      if(id&&family&&/^(gemini|orchestrator)(-|$)/.test(choices.preferenceKey))presentationExpected=true;
       state.selector.hidden=!choices||!option;
       const nativeReady=option?.nativeValue!==undefined && models?.contextWindowSetterReady!==false &&
         typeof models?.setModelConfigByLabelForConversation==='function';
-      state.selector.disabled=!nativeReady && !requestTransport.healthy() && !requestPolicies.get(service)?.healthy();
+      state.selector.disabled=choices?.source==='unknown'||(!nativeReady && !requestTransport.healthy() && !requestPolicies.get(service)?.healthy());
       if(changedConversation||state.selector.hidden||state.selector.disabled)state.selector.closeMenu();
       state.modelApi=models?.kind??(models?'legacy':'unavailable');
       if(nativeReady){
@@ -1617,7 +1685,7 @@
         }catch{state.windowSync.phase='failed';}
         const picked=sync.save!==undefined&&choices.options.find(candidate=>candidate.nativeValue===sync.save);
         if(picked){
-          rememberWindow(family,picked.value);
+          rememberWindow(choices.preferenceKey,picked.value);
           queueMicrotask(()=>{if(alive)refreshContextSelectors();});
         }
       }else{
@@ -1642,9 +1710,9 @@
         const update=agent=>{
           if(!alive||state.id!==id||state.provider!==provider)return;
           const slice=agent?.trajectorySlice;
-          state.stats=contextStats(slice);
+          state.stats=contextStats(slice,agent?.contextWindowUsage);
           addStepCapabilities(slice);
-          checkBackend(id,slice,state.stats);
+          if(slice)checkBackend(id,slice,state.stats);
         };
         state.subscription=provider?.onDidChange(update);
         update(provider?.getState());
@@ -1655,6 +1723,7 @@
   }
 
   function languageControl() {
+    if(nativeLanguage)return;
     if(languageMenu&&!languageMenu.isConnected){languageMenu.disposeMenu();languageMenu=null;}
     const heading=Array.from(document.querySelectorAll('[role="dialog"] :is(h1,h2,h3)')).find(n=>['Appearance','外观'].includes(n.textContent.trim()));
     if(!heading||document.getElementById('ag-language-row'))return;
@@ -1670,6 +1739,7 @@
     anchor.insertAdjacentElement('afterend',row);
   }
   function setLanguage(value) {
+    if(nativeLanguage)return;
     language=value==='en'?'en':'zh-CN';localStorage.setItem(languageKey,language);
     void persistPreferences();
     document.documentElement.lang=language;
@@ -1679,6 +1749,7 @@
   }
   function processPending() {
     scheduled=null;if(!alive)return;
+    syncLanguage();
     const nodes=Array.from(pending);pending.clear();
     for(const node of nodes)if(node.isConnected)localizeTree(node);
     refreshContextSelectors();languageControl();
@@ -1694,20 +1765,22 @@
     }
     if(pending.size&&!scheduled)scheduled=setTimeout(processPending,60);
   });
-  document.documentElement.lang=language;
+  syncLanguage();
+  if(!nativeLanguage)document.documentElement.lang=language;
   await persistPreferences();
   localizeTree(document.body);refreshContextSelectors();languageControl();
   global.addEventListener('storage',syncLocalWindows);
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder','data-placeholder','data-context-window']});
   const timer=setInterval(refreshContextSelectors,1800);
-  global.__antigravityEnhancements={version:'persistent-10.0.1',contextStats,setLanguage,
-    inspect:()=>({language,fonts,responseCleanup:presentationStatus(),requestPolicy:{
+  global.__antigravityEnhancements={version:'persistent-10.1.0',contextStats,setLanguage,
+    inspect:()=>({language,nativeLanguage,fonts,responseCleanup:presentationStatus(),requestPolicy:{
       installed:requestTransport.healthy()||Array.from(requestPolicies.values()).some(p=>p.healthy()),
       catalogModels:modelCapabilities.size,stepModels:stepCapabilities.size,families:[...new Set([...modelConfigs.values()].map(m=>contextFamily(m)).filter(Boolean))],
       lastApplied:lastRequestPolicy,lastBackend:lastBackendPolicy},
     meters:Array.from(controllers.values()).map(s=>({conversationId:s.id,modelApi:s.modelApi,
       thinkingEffortHidden:s.thinkingEffortHidden,
-      contextFamily:s.contextFamily,contextSelectorEnabled:s.contextSelectorEnabled,contextSelectorRequired:!!s.contextFamily,
+      contextFamily:s.contextFamily,preferenceKey:s.preferenceKey,targetTokens:s.targetTokens,
+      contextSelectorEnabled:s.contextSelectorEnabled,contextSelectorRequired:!!s.contextFamily && s.choiceSource!=='unknown',
       contextSelectorReady:s.contextSelectorReady,choiceSource:s.choiceSource,
       contextSelector:{visible:!!s.selector.getClientRects().length,disabled:s.selector.disabled,tagName:s.selector.tagName,menuStyled:s.selector.menuHealthy(),options:s.selector.options.map(o=>o.value),besideModel:s.selector.parentElement===s.model.parentElement},
       selectedWindow:s.selectedWindow,windowSync:s.windowSync,stats:s.stats})),dictionaryEntries:Object.keys(translations).length}),

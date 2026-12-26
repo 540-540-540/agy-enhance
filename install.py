@@ -243,6 +243,31 @@ def scheduled_task_installed() -> bool:
 
 
 def register_scheduled_task(pythonw: Path, maintain_py: Path) -> tuple[bool, str]:
+    # Re-creating a working logon task can fail in an unelevated upgrade.
+    # Match the executable, arguments and owner, not just the task name.
+    probe = r"""
+    $ErrorActionPreference = 'Stop'
+    $t = Get-ScheduledTask -TaskName $env:AGY_CHECK_TASK -TaskPath '\'
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $me = @($identity.Name, $identity.User.Value)
+    if ($identity.Name -eq "$env:COMPUTERNAME\$env:USERNAME") { $me += $env:USERNAME }
+    $triggers = @($t.Triggers | Where-Object {
+        $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and $_.Enabled -and
+        (!$_.UserId -or $_.UserId -in $me)
+    })
+    if ($t.Settings.Enabled -and $triggers.Count -gt 0 -and
+        $t.Principal.UserId -in $me -and $t.Principal.RunLevel -eq 'Limited' -and
+        $t.Actions.Count -eq 1 -and $t.Actions[0].Execute -eq $env:AGY_CHECK_EXE -and
+        $t.Actions[0].Arguments -eq $env:AGY_CHECK_ARGS) { 'match' }
+    """
+    if scheduled_task_installed():
+        current = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", probe],
+            capture_output=True, env={**os.environ, "AGY_CHECK_TASK": TASK_NAME,
+                "AGY_CHECK_EXE": str(pythonw), "AGY_CHECK_ARGS": f'"{maintain_py}" --watch'},
+        )
+        if current.returncode == 0 and current.stdout.strip() == b"match":
+            return True, "already configured"
     cmd_str = f'"{pythonw}" "{maintain_py}" --watch'
     r = subprocess.run(
         ["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", TASK_NAME, "/TR", cmd_str],

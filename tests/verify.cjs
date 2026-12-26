@@ -1,6 +1,6 @@
 'use strict';
 /*
- * persistent-10.0.1 跨环境零依赖回归验证套件。
+ * persistent-10.1.0 跨环境零依赖回归验证套件。
  * 同时支持在“源码仓库态（未安装）”与“已部署运行态（~/.antigravity/user-enhancements）”下直接执行：
  *   node tests/verify.cjs
  */
@@ -224,7 +224,7 @@ async function verifyLocalization() {
   const {globals, mutate} = domFixture(view);
   await runInNewContext(rendererSource, globals, {filename: 'enhancements.dom-fixture.js'});
   const live = globals.__antigravityEnhancements;
-  assert.equal(live.version, 'persistent-10.0.1');
+  assert.equal(live.version, 'persistent-10.1.0');
   try {
     assert.equal(indicator.getAttribute('aria-label'), '上下文窗口已用 72%');
     assert.equal(used.textContent, '72% 已用');
@@ -381,6 +381,17 @@ async function verify() {
   }
   ok(`主视图和设置动态句式（${Object.keys(interfaceLabels).length} 个用例）`);
   await verifyLocalization();
+  const label=new Element('span',{},['Settings']);
+  const {globals}=domFixture(new Element('div',{},[label]));
+  globals.chrome={i18n:{getUILanguage:()=>'zh-CN'}};
+  globals.document.documentElement.lang='zh-Hans';
+  await runInNewContext(rendererSource,globals);
+  const nativeUI=globals.__antigravityEnhancements;
+  assert.equal(nativeUI.inspect().nativeLanguage,true);
+  assert.equal(label.textContent,'Settings');
+  assert.equal(globals.document.documentElement.lang,'zh-Hans');
+  nativeUI.dispose();
+  ok('官方简体中文下不接管界面翻译或文档语言');
 
   const defaultModels = Object.freeze({geminiModelsOnly: true, hideThinkingEffort: true});
   const getCache = new Map();
@@ -472,20 +483,67 @@ async function verify() {
   assert.equal(enhancement.formatCompactTokens(786432), '786.4K');
   ok('theoreticalContextMax 与紧凑数值换算（786432 / 900000 / 2031616）');
 
+  const {contextChoices,selectedOption,contextPolicy}=enhancement;
+  const gemini={maxTokens:1048576,maxOutputTokens:262144};
+  const claude={maxTokens:1000000,maxOutputTokens:128000};
+  const modelKeys=new Set();
+  for (const [id,levels] of [
+    ['gemini-4-neon',4],['gemini-4-hydrogen',4],['gemini-4-carbon',3],['gemini-helium',4],
+    ['gemini-pro-orchestrator-neon',1],['gemini-pro-orchestrator',1],
+    ['claude-opus-5-5',3],['claude-sonnet-5-5',3]
+  ]) {
+    for(const level of ['low','medium','high','xhigh'].slice(0,levels)) {
+      const modelId=levels===1?id:id+'-'+level;
+      const isClaude=id.startsWith('claude');
+      const choices=contextChoices({modelId},isClaude?claude:gemini);
+      assert.equal(choices.preferenceKey,modelId);
+      modelKeys.add(choices.preferenceKey);
+      const max=selectedOption(choices),limit=isClaude?872000:786432;
+      assert.equal(max.value,'max');assert.equal(max.tokens,limit);
+      assert.equal(selectedOption(choices,'256K').tokens,256000);
+      assert.equal(selectedOption(choices,'512K').tokens,512000);
+      assert.equal(selectedOption(choices,max.label).value,'max');
+      const base={plannerConfig:{planModel:1},checkpointConfig:{maxUserRequests:5}};
+      const sent=contextPolicy(base,max);
+      assert.deepEqual(sent.checkpointConfig,{maxUserRequests:5,maxTokenLimit:limit,useModelReportedTokenCount:true});
+      assert.equal(contextPolicy(base,selectedOption(choices,'default')),base);
+      assert.equal(base.checkpointConfig.maxTokenLimit,undefined);
+      const reduced=contextChoices({modelId},isClaude?claude:gemini,420000);
+      assert.equal(selectedOption(reduced,'max').tokens,420000);
+    }
+  }
+  assert.equal(modelKeys.size,23);
+  ok('23 个模型与强度组合，独立偏好、自动最大、固定档、后端收窄和官方默认');
+
+  const unknown={modelId:'new-model'};
+  assert.equal(enhancement.contextStats(null,{estimatedTokensUsed:60,maxContextTokens:800,lastStepIndex:4}).limit,800);
+  assert.equal(selectedOption(contextChoices(unknown)).value,'default');
+  assert.equal(contextChoices({...unknown,isCustom:true},gemini),null);
+  assert.equal(contextChoices({...unknown,disabled:true},gemini),null);
+  const native=contextChoices({...unknown,contextWindowOptions:[{name:'Default'},{name:'Extended'},
+    {name:'512K'},{name:'1M',expensive:true}]},gemini);
+  assert.equal(selectedOption(native).nativeValue,'512K');
+  assert.equal(selectedOption(native,'native:1M').expensive,true);
+  const named=contextPolicy({planner_config:{plan_model:2},checkpoint_config:{max_token_limit:123,extra:1}},
+    selectedOption(native,'native:Extended'));
+  assert.deepEqual(named.checkpoint_config,{extra:1,context_window:'Extended'});
+  const custom={plannerConfig:{customModelInfoOverride:{modelName:'test'}}};
+  assert.equal(contextPolicy(custom,{value:'max',tokens:872000}),custom);
+  assert.deepEqual(enhancement.migrateContextPreferences([{model:'max',other:'native:Extended',bad:'native:\n'}]),
+    {model:'max',other:'native:Extended'});
+  ok('保留原生档名与高消耗提示，未知容量与自定义模型透传');
+
   // ---------------------------------------------------------------------------
   // 4. 配置与打包健康校验
   // ---------------------------------------------------------------------------
   const windows = preferences.contextWindows;
-  assert.equal(preferences.language, 'zh-CN');
-  assert.equal(windows.argon, '900K', 'argon 应为 900K');
-  assert.equal(windows.carbon, '768K', 'carbon 应为 768K');
-  assert.equal(windows['orchestrator-argon'], '900K');
-  assert.ok(Object.keys(windows).length <= 10, '家族键应不超过 10 个');
+  assert.ok(['en','zh-CN'].includes(preferences.language));
+  assert.ok(Object.keys(windows).length <= 64, '偏好最多保存 64 项');
   for (const [key, value] of Object.entries(windows)) {
     assert.ok(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key), `不应残留会话 UUID 键：${key}`);
-    assert.match(value, /^(?:default|\d+(?:\.\d+)?[KM])$/i, `窗口值不合法：${key}=${value}`);
+    assert.match(value, /^(?:max|default|\d+(?:\.\d+)?[KM]|native:[^\x00-\x1f]{1,96})$/i);
   }
-  ok('上下文默认偏好（全家族最高档、无 UUID 堆积）');
+  ok('上下文偏好格式与数量，无 UUID 堆积');
 
   assert.ok(!fs.existsSync(path.join(root, 'compatibility-notice.json')),
     '陈旧 compatibility-notice.json 应已清理');
@@ -566,7 +624,7 @@ print(json.dumps({'ok': True, 'mode': mode, 'version': version}))
   assert.equal(result.ok, true);
   ok('后台恢复仅匹配最近一次 Hub 启动的 HTTP 端口');
   ok(`maintain.build_archive 无损打包与幂等校验（${result.mode} · v${result.version}）`);
-  console.log(`OK persistent-10.0.1 verify: ${passed} groups passed`);
+  console.log(`OK persistent-10.1.0 verify: ${passed} groups passed`);
 }
 
 verify().catch(error => {

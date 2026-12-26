@@ -208,7 +208,7 @@ const updateWindowsMenus=attachWindowsMenus();
 let nativeMenuChinese=chinese();
 const modelKeyPattern=/^[a-z0-9][a-z0-9._-]{0,79}$/i;
 const reservedModelKeys=new Set(['__proto__','prototype','constructor']);
-const windowPattern=/^\d+(?:\.\d+)?[KM]$/i;
+const windowPattern=/^(?:max|\d+(?:\.\d+)?[KM]|native:[^\x00-\x1f]{1,96})$/i;
 function mirrorPreferences(value) {
   if (!value || typeof value!=='object' || Array.isArray(value)) return;
   const contextWindows=Object.create(null);

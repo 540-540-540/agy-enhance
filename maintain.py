@@ -18,7 +18,7 @@ MARKER = '// ANTIGRAVITY_USER_ENHANCEMENTS_LOADER_V2'
 VERSION_PATTERN = r'\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?'
 MODEL_KEY = re.compile(r'[a-z0-9][a-z0-9._-]{0,79}', re.I | re.ASCII)
 UUID_KEY = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I | re.ASCII)
-CONTEXT_WINDOW = re.compile(r'\d+(?:\.\d+)?[KM]', re.I | re.ASCII)
+CONTEXT_WINDOW = re.compile(r'(?:max|\d+(?:\.\d+)?[KM]|native:[^\x00-\x1f]{1,96})', re.I | re.ASCII)
 RESERVED_MODEL_KEYS = {'__proto__', 'prototype', 'constructor'}
 
 

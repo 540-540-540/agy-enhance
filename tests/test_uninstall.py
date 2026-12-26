@@ -14,6 +14,28 @@ import install
 import maintain
 
 
+class WatchdogUpgradeTest(unittest.TestCase):
+    def test_matching_logon_task_is_reused(self):
+        with (patch.object(install, "scheduled_task_installed", return_value=True),
+              patch.object(install.subprocess, "run", return_value=SimpleNamespace(
+                  returncode=0, stdout=b"match\r\n")) as run):
+            ok, note = install.register_scheduled_task(Path("pythonw.exe"), Path("maintain.py"))
+        self.assertTrue(ok)
+        self.assertEqual(note, "already configured")
+        run.assert_called_once()
+        self.assertNotIn("/Create", run.call_args.args[0])
+
+    def test_wrong_target_is_not_reported_as_a_match(self):
+        with (patch.object(install, "scheduled_task_installed", return_value=True),
+              patch.object(install.subprocess, "run", side_effect=[
+                  SimpleNamespace(returncode=0, stdout=b""),
+                  SimpleNamespace(returncode=1, stderr="access denied")]) as run):
+            ok, note = install.register_scheduled_task(Path("pythonw.exe"), Path("maintain.py"))
+        self.assertFalse(ok)
+        self.assertEqual(note, "access denied")
+        self.assertIn("/Create", run.call_args.args[0])
+
+
 def stock_archive():
     payload = bytearray()
 

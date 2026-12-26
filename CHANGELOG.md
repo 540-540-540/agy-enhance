@@ -2,10 +2,22 @@
 
 [简体中文](./README.md) · [English](./README.en.md)
 
-## main · 仓库维护 / Repository maintenance
+## 10.1.0 · 2026-12-26
+
+- 适配 Windows 版 Antigravity Desktop 2.43.1。原生中文生效后，第三方补丁保留 Windows 菜单翻译和自定义字体，停用主界面的重复翻译和语言下拉框。
+- 上下文长度按 `modelId` 分别保存，新增 Claude 支持。缺少可靠上限时沿用官方默认值，自定义模型保持原样。
+- [15 次独立短请求](./README.md#2431-实测结果)核对了客户端回报的检查点上限。另对本机模型菜单的 23 个条目进行离线检查，未逐档测试长上下文。
+- 升级时复用当前用户已经启用且命令匹配的登录任务，避免不必要的重复注册。
+
+- On Windows, this third-party patch now works with Antigravity Desktop 2.43.1. Native Chinese takes over the main interface and language picker. Windows menu translations and custom fonts remain available.
+- The picker saves preferences by `modelId` and now supports Claude. App default applies when a reliable limit is unavailable. Custom models are left unchanged.
+- [15 independent short requests](./README.en.md#results-on-2431) checked reported client checkpoint limits. A separate offline check covered 23 local model menu entries. These checks did not measure full-window capacity.
+- Upgrades reuse an enabled logon task if its owner and command match.
+
+## 10.0.1 后的维护更新 · Maintenance after 10.0.1
 
 - 双击 `uninstall.bat` 并确认后完全卸载，验证客户端已还原后清理补丁文件和设置，保留无关文件。
-- The batch uninstaller now asks for confirmation and removes patch files and settings after verifying the client. Unrelated files are preserved.
+- The batch uninstaller asks for confirmation and removes patch files and settings after verifying the client. Unrelated files are preserved.
 
 ## 10.0.1 · 2026-12-14
 
